@@ -1,7 +1,3 @@
-## Entry point for the Nim Pastebin backend.
-## Wires config -> stores/services -> route table, then hands off to the framework's `serve`, which
-## owns the HTTP server + per-request glue. Listens on port 8080 behind nginx.
-
 import std/strformat
 import config
 import common/templates
@@ -21,8 +17,7 @@ proc main() =
     db.initDb(cfg.sqlitePath)
     blobstore.initBlobStore(cfg.blobStoragePath)
     writequeue.initWriteQueue(cfg.cacheMaxBytes)
-    # Derived, not its own env var: the read cache holds display shapes only (inline content or an
-    # 8 KB preview), so a quarter of the write budget is plenty.
+
     pastecache.initPasteCache(cfg.cacheMaxBytes div 4)
     guard.initAdminGuard()
     accesslog.initAccessLog(cfg)

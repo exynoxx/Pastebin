@@ -5,7 +5,6 @@
 }
 
 body {
-  margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
   'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
   sans-serif;
@@ -15,11 +14,6 @@ body {
   background-attachment: fixed;
   color: #4a3b2a;
   min-height: 100vh;
-}
-
-code {
-  font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
-  monospace;
 }
 
 .container {
@@ -86,7 +80,6 @@ code {
   line-height: 1.5;
 }
 
-/* Visibility toggle switch */
 .visibility-toggle {
   display: flex;
   align-items: center;
@@ -136,7 +129,6 @@ code {
   font-size: 14px;
 }
 
-/* File Upload Styles */
 .file-upload-section {
   display: flex;
   align-items: center;
@@ -171,10 +163,8 @@ code {
   font-style: italic;
 }
 
-/* Textarea Container with Drag and Drop */
 .textarea-container {
   position: relative;
-  display: block;
 }
 
 .textarea-container.drag-over {
@@ -214,7 +204,6 @@ code {
   box-shadow: 0 4px 12px rgba(188, 108, 37, 0.35);
 }
 
-/* File Information Styles */
 .file-info {
   background: linear-gradient(135deg, #faf3e0 0%, #f0e0c0 100%);
   border: 2px solid #e0cba8;
@@ -247,7 +236,6 @@ code {
   color: #9c4f1e;
 }
 
-/* Inline image preview for picture pastes */
 .image-preview {
   display: block;
   margin-bottom: 20px;
@@ -264,11 +252,16 @@ code {
     repeating-conic-gradient(#f0e0c0 0% 25%, #faf3e0 0% 50%) 50% / 24px 24px;
 }
 
-/* File Actions */
 .file-actions {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+a.btn,
+.btn-download {
+  display: inline-block;
+  text-decoration: none;
 }
 
 .btn-download {
@@ -305,7 +298,6 @@ code {
   box-shadow: 0 4px 12px rgba(181, 83, 47, 0.4);
 }
 
-/* Existing Button Styles */
 .btn {
   background: linear-gradient(135deg, #c1763f 0%, #9c4f1e 100%);
   color: white;
@@ -375,7 +367,6 @@ code {
   border: 1px solid #e0cba8;
 }
 
-/* Rate-limit (429) notice — warmer than an error, more urgent than info. */
 .alert-warning {
   color: #7a501a;
   background: #f7e6c4;
@@ -480,7 +471,6 @@ code {
   background: #8a7233;
 }
 
-/* Responsive Design for File Upload */
 @media (max-width: 768px) {
   .file-upload-section {
     flex-direction: column;

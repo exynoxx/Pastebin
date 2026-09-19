@@ -1,4 +1,3 @@
-import React from 'react';
 import { Loading } from './Loading';
 
 function itemIcon(paste) {
@@ -8,10 +7,7 @@ function itemIcon(paste) {
 
 function PasteItem({ paste, onClick }) {
   return (
-    <li
-      className="recent-paste-item"
-      onClick={() => onClick(paste)}
-    >
+    <li className="recent-paste-item" onClick={() => onClick(paste)}>
       <div className="paste-title">
         <span className="paste-icon" aria-hidden="true">{itemIcon(paste)}</span>
         {paste.title}
@@ -34,12 +30,8 @@ export function PasteList({ pastes, loading, onPasteClick }) {
 
   return (
     <ul className="recent-pastes">
-      {pastes.map(paste => (
-        <PasteItem 
-          key={paste.id} 
-          paste={paste} 
-          onClick={onPasteClick}
-        />
+      {pastes.map((paste) => (
+        <PasteItem key={paste.id} paste={paste} onClick={onPasteClick} />
       ))}
     </ul>
   );

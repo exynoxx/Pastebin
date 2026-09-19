@@ -1,43 +1,15 @@
-import React, { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, useNavigate, useParams } from 'react-router-dom';
 
-import {PasteView} from "./pages/PasteView"
-import {Admin} from "./pages/Admin"
-import {Banned} from "./pages/Banned"
-
+import { Admin } from './pages/Admin';
 import { PasteList } from './components/PasteList';
 import { Loading } from './components/Loading';
-import { FilePasteView } from './components/FilePasteView'
+import { TextPasteView } from './components/TextPasteView';
+import { FilePasteView, FileDetails } from './components/FilePasteView';
 import { MAX_UPLOAD_BYTES, formatBytes } from './utils/format';
+import { useFetch, ErrorCard } from './useFetch';
 
 import axios from './conf';
-
-// Builds a friendly notice from a 429 (Too Many Requests) response. Prefers the server's
-// message and appends a human-readable wait derived from Retry-After / retryAfterSeconds.
-const RETRY_IN = new Intl.RelativeTimeFormat('en', { numeric: 'always' });
-
-function rateLimitMessage(error) {
-  const data = error.response?.data || {};
-  const seconds =
-    Number(data.retryAfterSeconds) ||
-    Number(error.response?.headers?.['retry-after']) ||
-    0;
-
-  // Intl picks the wording and the plural; we only choose the unit.
-  const wait =
-    seconds > 0
-      ? ` Try again ${
-          seconds >= 60
-            ? RETRY_IN.format(Math.ceil(seconds / 60), 'minute')
-            : RETRY_IN.format(seconds, 'second')
-        }.`
-      : '';
-
-  const base =
-    data.error ||
-    "You're creating pastes too quickly. Please slow down.";
-  return `⏳ ${base}${wait}`;
-}
 
 function Alert({ message, onCopy, onView }) {
   if (!message) return null;
@@ -72,7 +44,7 @@ function FileUploadSection({ onFileUpload, onFolderUpload, loading }) {
     if (files.length > 0) {
       onFileUpload(files[0]);
     }
-    e.target.value = ''; // allow re-selecting the same file
+    e.target.value = '';
   };
 
   const handleFolderInputChange = (e) => {
@@ -84,45 +56,33 @@ function FileUploadSection({ onFileUpload, onFolderUpload, loading }) {
 
   return (
     <div className="file-upload-section">
-      <input
-        type="file"
-        id="file-input"
-        style={{ display: 'none' }}
-        onChange={handleFileInputChange}
-        accept="*/*"
-      />
-      {/* webkitdirectory makes the picker select a whole folder; set via ref because
-          React doesn't render the non-standard attribute reliably from JSX. */}
-      <input
-        type="file"
-        id="folder-input"
-        style={{ display: 'none' }}
-        onChange={handleFolderInputChange}
-        ref={(el) => { if (el) { el.webkitdirectory = true; el.directory = true; } }}
-        multiple
-      />
-      <button
-        type="button"
-        className="btn-file-upload"
-        onClick={() => document.getElementById('file-input').click()}
-        disabled={loading}
-      >
+      <label className="btn-file-upload">
         📎 Choose File
-      </button>
-      <button
-        type="button"
-        className="btn-file-upload"
-        onClick={() => document.getElementById('folder-input').click()}
-        disabled={loading}
-      >
+        <input
+          type="file"
+          style={{ display: 'none' }}
+          onChange={handleFileInputChange}
+          disabled={loading}
+          accept="*/*"
+        />
+      </label>
+      <label className="btn-file-upload">
         📁 Choose Folder
-      </button>
+        <input
+          type="file"
+          style={{ display: 'none' }}
+          onChange={handleFolderInputChange}
+          disabled={loading}
+          webkitdirectory=""
+          multiple
+        />
+      </label>
       <span className="file-help">or drag and drop a file below — max {formatBytes(MAX_UPLOAD_BYTES)}</span>
     </div>
   );
 }
 
-function FileInfo({ uploadedFile, onDownload, onClear }) {
+function FileInfo({ uploadedFile, onClear }) {
   if (!uploadedFile) return null;
 
   const isImage = uploadedFile.contentType?.startsWith('image/');
@@ -135,21 +95,16 @@ function FileInfo({ uploadedFile, onDownload, onClear }) {
           <img src={rawUrl} alt={uploadedFile.originalName} loading="lazy" />
         </a>
       ) : (
-        <>
-          <h4>📎 File Information</h4>
-          <div className="file-details">
-            <div><strong>Name:</strong> {uploadedFile.originalName}</div>
-            <div><strong>Size:</strong> {(uploadedFile.size / 1024).toFixed(2)} KB</div>
-            <div><strong>Type:</strong> {uploadedFile.contentType}</div>
-            <div><strong>Uploaded:</strong> {new Date(uploadedFile.uploadedAt).toLocaleString()}</div>
-            <div><strong>File ID:</strong> {uploadedFile.id}</div>
-          </div>
-        </>
+        <FileDetails file={uploadedFile} />
       )}
       <div className="file-actions">
-        <button type="button" className="btn-download" onClick={onDownload}>
+        <a
+          className="btn-download"
+          href={`/api/files/${uploadedFile.id}/download`}
+          download={uploadedFile.originalName}
+        >
           📥 Download File
-        </button>
+        </a>
         <button type="button" className="btn-clear" onClick={onClear}>
           🗑️ Clear & Start Over
         </button>
@@ -168,118 +123,86 @@ function PasteForm({ onPasteCreated }) {
   const [uploadedFile, setUploadedFile] = useState(null);
   const navigate = useNavigate();
 
-  const handleFileUpload = async (file) => {
-    if (file.size > MAX_UPLOAD_BYTES) {
-      setMessage({
-        type: 'error',
-        text: `File is ${formatBytes(file.size)}, which exceeds the ${formatBytes(MAX_UPLOAD_BYTES)} upload limit.`
-      });
-      return;
-    }
+  const overLimit = (bytes, what) => {
+    if (bytes <= MAX_UPLOAD_BYTES) return false;
+    setMessage({
+      type: 'error',
+      text: `${what} is ${formatBytes(bytes)}, which exceeds the ${formatBytes(MAX_UPLOAD_BYTES)} upload limit.`
+    });
+    return true;
+  };
+
+  const uploadTo = async (url, formData, label) => {
     setLoading(true);
-
     try {
-      const formData = new FormData();
-      formData.append('file', file);
-      formData.append('visibility', visibility);
-
-      const response = await axios.post('/files/upload', formData, {
-        headers: {
-          'Content-Type': 'multipart/form-data',
-        },
-        onUploadProgress: (progressEvent) => {
-          const percentCompleted = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+      const { data } = await axios.post(url, formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        onUploadProgress: (e) =>
           setMessage({
             type: 'info',
-            text: `Uploading... ${percentCompleted}%`
-          });
-        }
+            text: `${label}... ${Math.round((e.loaded * 100) / e.total)}%`
+          })
       });
-
-      const uploadResult = response.data;
-      setUploadedFile(uploadResult);
-
-      if (!title.trim()) {
-        setTitle(file.name);
-      }
-
-      setContent(`[FILE ATTACHMENT]\nFile: ${uploadResult.originalName}\nSize: ${(uploadResult.size / 1024).toFixed(2)} KB\nType: ${uploadResult.contentType}\nUploaded: ${new Date(uploadResult.uploadedAt).toLocaleString()}\n\nFile ID: ${uploadResult.id}`);
-
-      const fileUrl = `${window.location.origin}/files/${uploadResult.id}`;
-      setMessage({
-        type: 'success',
-        text: `File "${uploadResult.originalName}" uploaded successfully!`,
-        url: fileUrl,
-        id: uploadResult.id
-      });
-
+      setUploadedFile(data);
+      return data;
     } catch (error) {
-      const errorMessage = error.response?.data?.error || 'Upload failed';
-      setMessage({ type: 'error', text: errorMessage });
+      setMessage({ type: 'error', text: error.response?.data?.error || 'Upload failed' });
+      return null;
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleFileUpload = async (file) => {
+    if (overLimit(file.size, 'File')) return;
+
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('visibility', visibility);
+
+    const result = await uploadTo('/files/upload', formData, 'Uploading');
+    if (!result) return;
+
+    if (!title.trim()) setTitle(file.name);
+    setContent(
+      `[FILE ATTACHMENT]\nFile: ${result.originalName}\nSize: ${formatBytes(result.size)}\nType: ${result.contentType}\nUploaded: ${new Date(result.uploadedAt).toLocaleString()}\n\nFile ID: ${result.id}`
+    );
+    setMessage({
+      type: 'success',
+      text: `File "${result.originalName}" uploaded successfully!`,
+      url: `${window.location.origin}/files/${result.id}`,
+      id: result.id
+    });
   };
 
   const handleFolderUpload = async (fileList) => {
     const files = Array.from(fileList);
     if (files.length === 0) return;
 
-    // Server bounds the uncompressed total (the whole archive is built in memory), so mirror that.
-    const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
-    if (totalBytes > MAX_UPLOAD_BYTES) {
-      setMessage({
-        type: 'error',
-        text: `Folder is ${formatBytes(totalBytes)}, which exceeds the ${formatBytes(MAX_UPLOAD_BYTES)} upload limit.`
-      });
-      return;
-    }
+    if (overLimit(files.reduce((sum, f) => sum + f.size, 0), 'Folder')) return;
 
-    setLoading(true);
+    const folderName = (files[0].webkitRelativePath || files[0].name).split('/')[0] || 'folder';
 
-    try {
-      // The browser exposes each file's path relative to the picked folder; the first
-      // segment is the folder's name. The server zips everything into one blob.
-      const folderName = (files[0].webkitRelativePath || files[0].name).split('/')[0] || 'folder';
+    const formData = new FormData();
+    files.forEach((file) => {
+      formData.append('files', file, file.webkitRelativePath || file.name);
+    });
+    formData.append('folderName', folderName);
+    formData.append('visibility', visibility);
 
-      const formData = new FormData();
-      files.forEach((file) => {
-        formData.append('files', file, file.webkitRelativePath || file.name);
-      });
-      formData.append('folderName', folderName);
-      formData.append('visibility', visibility);
+    const result = await uploadTo('/files/upload-folder', formData, 'Zipping & uploading folder');
+    if (!result) return;
 
-      const response = await axios.post('/files/upload-folder', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-        onUploadProgress: (progressEvent) => {
-          const percentCompleted = Math.round((progressEvent.loaded * 100) / progressEvent.total);
-          setMessage({ type: 'info', text: `Zipping & uploading folder... ${percentCompleted}%` });
-        }
-      });
-
-      const uploadResult = response.data;
-      setUploadedFile(uploadResult);
-
-      if (!title.trim()) {
-        setTitle(uploadResult.originalName);
-      }
-
-      setContent(`[FOLDER ARCHIVE]\nFolder: ${folderName}\nFiles: ${files.length}\nArchive: ${uploadResult.originalName}\nSize: ${(uploadResult.size / 1024).toFixed(2)} KB\nType: ${uploadResult.contentType}\n\nFile ID: ${uploadResult.id}`);
-
-      const fileUrl = `${window.location.origin}/files/${uploadResult.id}`;
-      setMessage({
-        type: 'success',
-        text: `Folder "${folderName}" (${files.length} files) zipped and uploaded successfully!`,
-        url: fileUrl,
-        id: uploadResult.id
-      });
-
-    } catch (error) {
-      const errorMessage = error.response?.data?.error || 'Folder upload failed';
-      setMessage({ type: 'error', text: errorMessage });
-    } finally {
-      setLoading(false);
-    }
+    if (!title.trim()) setTitle(result.originalName);
+    setContent(
+      `[FOLDER ARCHIVE]\nFolder: ${folderName}\nFiles: ${files.length}\nArchive: ${result.originalName}\nSize: ${formatBytes(result.size)}\nType: ${result.contentType}\n\nFile ID: ${result.id}`
+    );
+    setMessage({
+      type: 'success',
+      text: `Folder "${folderName}" (${files.length} files) zipped and uploaded successfully!`,
+      url: `${window.location.origin}/files/${result.id}`,
+      id: result.id
+    });
   };
 
   const handleSubmit = async (e) => {
@@ -294,28 +217,23 @@ function PasteForm({ onPasteCreated }) {
     setMessage(null);
 
     try {
-      let pasteResponse;
+      const pasteResponse = uploadedFile
+        ? await axios.post('/files/create-paste-from-file', {
+            fileId: uploadedFile.id,
+            title: title.trim(),
+            includeContent: false,
+            visibility
+          })
+        : await axios.post('/pastes', {
+            title: title.trim(),
+            content: content,
+            visibility
+          });
 
-      if (uploadedFile) {
-        pasteResponse = await axios.post('/files/create-paste-from-file', {
-          fileId: uploadedFile.id,
-          title: title.trim(),
-          includeContent: false, // metadata only, never the file's contents
-          visibility
-        });
-      } else {
-        pasteResponse = await axios.post('/pastes', {
-          title: title.trim(),
-          content: content,
-          visibility
-        });
-      }
-
-      const pasteUrl = `${window.location.origin}/paste/${pasteResponse.data.id}`;
       setMessage({
         type: 'success',
         text: 'Paste created successfully!',
-        url: pasteUrl,
+        url: `${window.location.origin}/paste/${pasteResponse.data.id}`,
         id: pasteResponse.data.id
       });
 
@@ -327,13 +245,16 @@ function PasteForm({ onPasteCreated }) {
       if (onPasteCreated) {
         onPasteCreated();
       }
-
     } catch (error) {
+      const data = error.response?.data;
       if (error.response?.status === 429) {
-        setMessage({ type: 'warning', text: rateLimitMessage(error) });
+        const secs = Number(data?.retryAfterSeconds) || Number(error.response.headers?.['retry-after']) || 0;
+        setMessage({
+          type: 'warning',
+          text: `⏳ ${data?.error || "You're creating pastes too quickly. Please slow down."}${secs ? ` Try again in ${secs}s.` : ''}`
+        });
       } else {
-        const errorMessage = error.response?.data?.error || 'Failed to create paste';
-        setMessage({ type: 'error', text: errorMessage });
+        setMessage({ type: 'error', text: data?.error || 'Failed to create paste' });
       }
     } finally {
       setLoading(false);
@@ -367,28 +288,6 @@ function PasteForm({ onPasteCreated }) {
     setMessage(null);
   };
 
-  const downloadFile = async () => {
-    if (!uploadedFile) return;
-
-    try {
-      const response = await axios.get(`/files/${uploadedFile.id}/download`, {
-        responseType: 'blob'
-      });
-
-      const url = window.URL.createObjectURL(new Blob([response.data]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', uploadedFile.originalName);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
-
-    } catch (error) {
-      setMessage({ type: 'error', text: 'Download failed' });
-    }
-  };
-
   const copyToClipboard = (text) => {
     navigator.clipboard.writeText(text).then(() => {
       alert('URL copied to clipboard!');
@@ -396,29 +295,16 @@ function PasteForm({ onPasteCreated }) {
   };
 
   const viewPaste = (id) => {
-    // message.url distinguishes a file paste from a text paste
-    if (message && message.url.includes('/files/')) {
-      navigate(`/files/${id}`);
-    } else {
-      navigate(`/paste/${id}`);
-    }
+    navigate(message.url.includes('/files/') ? `/files/${id}` : `/paste/${id}`);
   };
 
   return (
     <div className="card">
       <h2>Create New Paste</h2>
 
-      <Alert 
-        message={message} 
-        onCopy={copyToClipboard}
-        onView={viewPaste}
-      />
+      <Alert message={message} onCopy={copyToClipboard} onView={viewPaste} />
 
-      <FileInfo 
-        uploadedFile={uploadedFile}
-        onDownload={downloadFile}
-        onClear={clearContent}
-      />
+      <FileInfo uploadedFile={uploadedFile} onClear={clearContent} />
 
       <form onSubmit={handleSubmit}>
         <div className="form-group">
@@ -493,26 +379,9 @@ function PasteForm({ onPasteCreated }) {
   );
 }
 
-
 function Home() {
-  const [recentPastes, setRecentPastes] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const { data: recentPastes, loading, reload } = useFetch('/pastes', []);
   const navigate = useNavigate();
-
-  useEffect(() => {
-    loadRecentPastes();
-  }, []);
-
-  const loadRecentPastes = async () => {
-    try {
-      const response = await axios.get('/pastes');
-      setRecentPastes(response.data);
-    } catch (error) {
-      console.error('Failed to load recent pastes:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handlePasteClick = (paste) => {
     navigate(paste.kind === 'file' ? `/files/${paste.id}` : `/paste/${paste.id}`);
@@ -520,58 +389,33 @@ function Home() {
 
   return (
     <div className="main-content">
-      <PasteForm onPasteCreated={loadRecentPastes} />
+      <PasteForm onPasteCreated={reload} />
 
       <div className="card">
         <h3>Recent Pastes</h3>
-        <PasteList 
-          pastes={recentPastes}
-          loading={loading}
-          onPasteClick={handlePasteClick}
-        />
+        <PasteList pastes={recentPastes} loading={loading} onPasteClick={handlePasteClick} />
       </div>
     </div>
   );
 }
 
-function FileView() {
+function PasteView() {
   const { id } = useParams();
-  const [file, setFile] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const { data: paste, loading, error } = useFetch(`/pastes/${id}`);
   const navigate = useNavigate();
 
-  useEffect(() => {
-    loadFile();
-  }, [id]);
+  if (loading) return <Loading text="Loading paste..." />;
+  if (error) return <ErrorCard message={error} />;
+  return <TextPasteView paste={paste} navigate={navigate} />;
+}
 
-  const loadFile = async () => {
-    try {
-      const response = await axios.get(`/files/${id}`);
-      setFile(response.data);
-    } catch (error) {
-      const errorMessage = error.response?.data?.error || 'Failed to load file';
-      setError(errorMessage);
-    } finally {
-      setLoading(false);
-    }
-  };
+function FileView() {
+  const { id } = useParams();
+  const { data: file, loading, error } = useFetch(`/files/${id}`);
+  const navigate = useNavigate();
 
-  if (loading) {
-    return <Loading text="Loading file..." />;
-  }
-
-  if (error) {
-    return (
-      <div className="card">
-        <div className="alert alert-error">{error}</div>
-        <button className="btn" onClick={() => navigate('/')}>
-          Back to Home
-        </button>
-      </div>
-    );
-  }
-
+  if (loading) return <Loading text="Loading file..." />;
+  if (error) return <ErrorCard message={error} />;
   return <FilePasteView file={file} navigate={navigate} />;
 }
 
@@ -584,7 +428,15 @@ function App() {
           <Route path="/paste/:id" element={<PasteView />} />
           <Route path="/files/:id" element={<FileView />} />
           <Route path="/admin" element={<Admin />} />
-          <Route path="/banned" element={<Banned />} />
+          <Route
+            path="/banned"
+            element={
+              <div className="card">
+                <h2>🚫 Banned</h2>
+                <p>Nice try. But now you're banned.</p>
+              </div>
+            }
+          />
         </Routes>
       </div>
     </Router>

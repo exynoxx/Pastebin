@@ -179,7 +179,10 @@ Compose v2.39.2, OpenMediaVault 7. OMV's web UI was moved off :80 → **:9000** 
 One row per request in **SQLite** (`access_log`: `at ip verb path status duration_ms`), written by
 `accesslog.nim` — an app-level middleware registered as the **outermost** global layer in
 `routes.nim`, so it records every access including 404s. (Requests nginx sheds at the edge never
-reach it — those are in nginx's log.) Read back by `GET /api/admin/access-log` (newest first).
+reach it — those are in nginx's log.) Read back by `GET /api/admin/access-log`, newest first and
+**paged**: `?limit=` (100 from the admin UI) plus `?before=<row id>`, a rowid cursor rather than an
+OFFSET so rows arriving mid-paging can't shift the window. A short page means nothing older is
+left; the admin view appends each page into the one list on screen.
 
 Entries are **buffered in memory and inserted in one batched transaction** every
 `ACCESS_LOG_FLUSH_MS` (30 s) by a background thread — never one INSERT per request. The buffer is

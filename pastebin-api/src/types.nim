@@ -64,6 +64,7 @@ type
     # One request as recorded by the access-log middleware (see accesslog.nim), one row of the
     # `access_log` table. Buffered in memory and written in batches, never one row per request.
     AccessEntry* = object
+        id*: int64             ## rowid; 0 until written — the admin view's paging cursor
         at*: int64             ## request arrival, Unix epoch milliseconds, UTC
         ip*: string
         verb*: string          ## HTTP method — `method` is a Nim keyword, so `verb` on the record

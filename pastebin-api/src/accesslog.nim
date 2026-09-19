@@ -77,12 +77,13 @@ func accessLog*(): Middleware[AppConfig] =
                 withLock gLock:
                     gBuf.add entry
 
-proc recentEntries*(limit: int): seq[AccessEntry] =
-    ## Newest-first entries for the admin view. Drains the buffer first so the last few seconds are
-    ## included; a request logged between the drain and the read simply shows up on the next read.
+proc recentEntries*(limit: int, beforeId = int64.high): seq[AccessEntry] =
+    ## One newest-first page for the admin view, older than `beforeId` (see db.selectRecentAccessLog).
+    ## Drains the buffer first so the last few seconds are included; a request logged between the
+    ## drain and the read simply shows up on the next read.
     returnif: not gEnabled
     flushBuffer()
-    db.selectRecentAccessLog(limit)
+    db.selectRecentAccessLog(limit, beforeId)
 
 # ---- private helpers -------------------------------------------------------
 

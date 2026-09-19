@@ -43,3 +43,15 @@ suite "accesslog (sqlite)":
     let e = db.selectRecentAccessLog(100)
     check e.len == 52                      # 50 + the 2 imported legacy lines
     check e[0].path == "/50"
+
+  test "paging walks back through every row without gaps or repeats":
+    var seen: seq[string]
+    var before = int64.high
+    while true:
+      let page = recentEntries(10, before)
+      if page.len == 0: break
+      for e in page: seen.add e.path
+      before = page[^1].id                 # next page starts below the last row shown
+    check seen.len == 52                   # every row, each exactly once
+    check seen[0] == "/50"
+    check seen[49] == "/1"

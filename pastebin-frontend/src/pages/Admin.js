@@ -12,6 +12,10 @@ const deleteUrl = (p) => (p.kind === 'file' ? `/files/${p.id}` : `/admin/pastes/
 // and kept in sessionStorage for the tab's lifetime.
 const TOKEN_KEY = 'adminToken';
 
+// Access-log page size. The table keeps every request ever, so it is read back a page at a time,
+// each page older than the last row shown — all appended into the one list on screen.
+const LOG_PAGE = 100;
+
 function promptForToken() {
   const token = window.prompt('Admin token:') || '';
   if (token) sessionStorage.setItem(TOKEN_KEY, token);
@@ -25,6 +29,8 @@ export function Admin() {
   const [groupByIp, setGroupByIp] = useState(false);
   const [view, setView] = useState('content'); // 'content' | 'accesslog' | 'bans'
   const [logEntries, setLogEntries] = useState([]);
+  const [logMore, setLogMore] = useState(false);   // a full page came back => there may be older rows
+  const [logBusy, setLogBusy] = useState(false);
   const [bans, setBans] = useState([]);
   const navigate = useNavigate();
 
@@ -56,24 +62,43 @@ export function Admin() {
     }
   }, []);
 
-  // Access log lives in a flat file the API reads back; loaded lazily when its tab is opened.
-  // The ban list rides along so each log row can show whether its IP is already banned.
+  // One page of the access log, newest first. `before` is the id of the last row already shown —
+  // omitted for the newest page, which replaces the list instead of appending to it.
+  const fetchLogPage = useCallback(async (before) => {
+    const params = before ? { limit: LOG_PAGE, before } : { limit: LOG_PAGE };
+    const { data } = await axios.get('/admin/access-log', { headers: authHeader(), params });
+    setLogEntries((prev) => (before ? [...prev, ...data] : data));
+    setLogMore(data.length === LOG_PAGE);
+  }, []);
+
+  // Loaded lazily when the tab is opened. The ban list rides along so each log row can show
+  // whether its IP is already banned.
   const loadAccessLog = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [log, banList] = await Promise.all([
-        axios.get('/admin/access-log', { headers: authHeader() }),
+      const [, banList] = await Promise.all([
+        fetchLogPage(),
         axios.get('/admin/bans', { headers: authHeader() }),
       ]);
-      setLogEntries(log.data);
       setBans(banList.data);
     } catch (err) {
       setError(handleAuthError(err, 'Failed to load access log'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fetchLogPage]);
+
+  const loadMoreLog = async () => {
+    setLogBusy(true);
+    try {
+      await fetchLogPage(logEntries[logEntries.length - 1].id);
+    } catch (err) {
+      setError(handleAuthError(err, 'Failed to load access log'));
+    } finally {
+      setLogBusy(false);
+    }
+  };
 
   const loadBans = useCallback(async () => {
     setLoading(true);
@@ -189,7 +214,7 @@ export function Admin() {
                 ? `${pastes.length} item(s)`
                 : view === 'bans'
                 ? `${bans.length} banned IP(s)`
-                : `${logEntries.length} entries`}
+                : `${logEntries.length} entries${logMore ? '+' : ''}`}
             </div>
           </div>
           <div className="paste-actions">
@@ -282,6 +307,11 @@ export function Admin() {
               <div className="alert alert-info">No access-log entries.</div>
             )}
             <ul className="recent-pastes">{logEntries.map(renderLogEntry)}</ul>
+            {logMore && (
+              <button className="btn btn-secondary" disabled={logBusy} onClick={loadMoreLog}>
+                {logBusy ? 'Loading…' : `Load ${LOG_PAGE} older`}
+              </button>
+            )}
           </>
         )}
 
@@ -363,12 +393,12 @@ export function Admin() {
 
   // Renders one access-log row: timestamp · ip · method · path · status · duration, plus the
   // ban control for that line's IP — the whole point of reading the log.
-  function renderLogEntry(e, i) {
+  function renderLogEntry(e) {
     const statusColor =
       e.status >= 400 ? '#d32f2f' : e.status >= 200 && e.status < 300 ? '#2e7d32' : 'inherit';
     const isBanned = bannedIps.has(e.ip);
     return (
-      <li key={i} className="recent-paste-item">
+      <li key={e.id} className="recent-paste-item">
         <div className="paste-header" style={{ marginBottom: 0 }}>
           <div className="paste-meta" style={{ flex: 1 }}>
             {new Date(e.at).toLocaleString()}

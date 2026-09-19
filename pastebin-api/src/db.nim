@@ -296,11 +296,14 @@ proc insertAccessLog*(entries: seq[AccessEntry]) =
             db.exec(sql"ROLLBACK;")   # never leave the connection inside a transaction
             raise
 
-proc selectRecentAccessLog*(limit: int): seq[AccessEntry] =
-    ## Newest-first access-log rows (admin view).
+proc selectRecentAccessLog*(limit: int, beforeId = int64.high): seq[AccessEntry] =
+    ## One newest-first page (admin view): the `limit` newest rows with `id < beforeId`, the id of
+    ## the previous page's last row. Paging on the rowid rather than an OFFSET, so the rows arriving
+    ## while the admin pages backwards can't shift the window and duplicate or skip a row.
     for r in conn().getAllRows(sql"""
-        SELECT at, ip, verb, path, status, duration_ms FROM access_log ORDER BY id DESC LIMIT ?;
-    """, $limit):
+        SELECT id, at, ip, verb, path, status, duration_ms FROM access_log
+        WHERE id < ? ORDER BY id DESC LIMIT ?;
+    """, $beforeId, $limit):
         result.add AccessEntry(
-            at: int64OrZero(r[0]), ip: r[1], verb: r[2], path: r[3],
-            status: int64OrZero(r[4]).int, durationMs: int64OrZero(r[5]).int)
+            id: int64OrZero(r[0]), at: int64OrZero(r[1]), ip: r[2], verb: r[3], path: r[4],
+            status: int64OrZero(r[5]).int, durationMs: int64OrZero(r[6]).int)

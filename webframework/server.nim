@@ -14,7 +14,6 @@ type
 proc defaultNotFound[E](ctx: Ctx[E]) {.nimcall, gcsafe.}
 
 proc serve*[E](routes: RouteTable[E], state: E, config: ServerConfig, resolveIp: ResolveIp) =
-
     var gRun {.global.}: proc(req: Request) {.gcsafe.}
 
     let notFound = if routes.notFound != nil: routes.notFound else: defaultNotFound[E]

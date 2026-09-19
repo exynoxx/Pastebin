@@ -42,9 +42,7 @@ template delete*[E](t: var RouteTable[E], path: string, handler: proc(ctx: Ctx[E
     t.delete(path, proc(ctx: Ctx[E]) {.nimcall.} = handler(ctx, ctx.params[0], ctx.params[1]))
 
 func use*[E](t: var RouteTable[E], m: Middleware[E]) =
-
     t.global.add m
 
 func onNotFound*[E](t: var RouteTable[E], handler: Handler[E]) =
-
     t.notFound = handler

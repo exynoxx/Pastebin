@@ -12,6 +12,5 @@ proc dispatchRequest*[E](
         if global.len == 0:
             handler(ctx)
         else:
-
             runChain(ctx, global, proc() {.gcsafe.} =
                 {.cast(gcsafe).}: handler(ctx))

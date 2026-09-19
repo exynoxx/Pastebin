@@ -1,8 +1,7 @@
-import std/[net, os, strutils, tempfiles, uri, json]
+import std/[net, os, strutils, tempfiles, uri, json, httpcore]
 from std/strbasics import add
 from std/posix import Timeval, Time, Suseconds, Socklen, setsockopt,
     SOL_SOCKET, SO_RCVTIMEO, SO_SNDTIMEO
-from std/httpcore import HttpCode, `$`
 import common/templates
 
 type
@@ -10,7 +9,7 @@ type
         httpMethod*: string
         path*: string
         rawQuery*: string
-        headers*: seq[(string, string)]
+        headers*: HttpHeaders
         body*: string
         bodyFilePath*: string
         remoteAddress*: string
@@ -35,22 +34,15 @@ var
     gSendBuf {.threadvar.}: string
 
 func header*(req: Request, name: string): string =
-
-    for (k, v) in req.headers:
-        if cmpIgnoreCase(k, name) == 0:
-            return v
-    ""
+    req.headers.getOrDefault(name)
 
 proc bodyString*(req: Request): string =
-
     if req.bodyFilePath.len > 0: readFile(req.bodyFilePath) else: req.body
 
 proc bodyLen*(req: Request): int64 =
-
     if req.bodyFilePath.len > 0: getFileSize(req.bodyFilePath) else: req.body.len.int64
 
 proc bodyFile*(req: Request): string =
-
     if req.bodyFilePath.len == 0:
         let p = genTempPath("pb-body-", ".tmp")
         writeFile(p, req.body)
@@ -59,19 +51,14 @@ proc bodyFile*(req: Request): string =
     req.bodyFilePath
 
 func queryParam*(req: Request, name: string): string =
-
     if req.rawQuery.len == 0: return ""
     for (k, v) in decodeQuery(req.rawQuery):
         if k == name:
             return v
     ""
 
-proc sendAll(sock: Socket, data: string) =
-    if data.len > 0:
-        sock.send(data)
-
 proc sendAll(sock: Socket, buf: pointer, size: int) =
-
+    ## The raw pointer `send` may short-write.
     var sent = 0
     while sent < size:
         let n = sock.send(cast[pointer](cast[uint](buf) + sent.uint), size - sent)
@@ -79,7 +66,6 @@ proc sendAll(sock: Socket, buf: pointer, size: int) =
         sent += n
 
 func buildHead(code: int, headers: seq[(string, string)]): string =
-
     result = "HTTP/1.1 " & $code.HttpCode & "\r\n"
     for (k, v) in headers:
         result.add k & ": " & v & "\r\n"
@@ -87,14 +73,12 @@ func buildHead(code: int, headers: seq[(string, string)]): string =
 
 proc writeStatusAndHeaders(req: Request, code: int,
                            headers: seq[(string, string)]) =
-
     req.statusCode = code
-    req.socket.sendAll(buildHead(code, headers))
+    req.socket.send(buildHead(code, headers))
 
 proc respond*(req: Request, statusCode: int, body: string,
               contentType = "application/json; charset=utf-8",
               extraHeaders: openArray[(string, string)] = []) =
-
     if req.responded: return
     req.responded = true
     req.statusCode = statusCode
@@ -103,19 +87,17 @@ proc respond*(req: Request, statusCode: int, body: string,
     hs.add ("Content-Length", $body.len)
     for h in extraHeaders: hs.add h
     swallowException:
-
         var msg = buildHead(statusCode, hs)
         msg.add body
-        req.socket.sendAll(msg)
+        req.socket.send(msg)
 
 func parseSingleRange(rangeHeader: string, size: int64):
         tuple[ok, satisfiable: bool, first, last: int64] =
-
     result = (false, false, 0'i64, 0'i64)
     const prefix = "bytes="
     if not rangeHeader.toLowerAscii().startsWith(prefix): return
     let spec = rangeHeader[prefix.len .. ^1].strip()
-    if spec.len == 0 or ',' in spec: return
+    if spec.len == 0 or ',' in spec: return   # multi-range unsupported
     let dash = spec.find('-')
     if dash < 0: return
     let startStr = spec[0 ..< dash].strip()
@@ -123,7 +105,6 @@ func parseSingleRange(rangeHeader: string, size: int64):
     var first, last: int64
     try:
         if startStr.len == 0:
-
             if endStr.len == 0: return
             let suffix = parseBiggestInt(endStr).int64
             if suffix <= 0: return (true, false, 0'i64, 0'i64)
@@ -140,7 +121,6 @@ func parseSingleRange(rangeHeader: string, size: int64):
     result = (true, true, first, last)
 
 proc streamFileRange(sock: Socket, f: File, first, count: int64) =
-
     f.setFilePos(first)
     var remaining = count
     if gSendBuf.len < SendChunk: gSendBuf.setLen(SendChunk)
@@ -148,13 +128,11 @@ proc streamFileRange(sock: Socket, f: File, first, count: int64) =
         let want = int(min(remaining, SendChunk.int64))
         let n = f.readBuffer(addr gSendBuf[0], want)
         if n <= 0: break
-
         sock.sendAll(addr gSendBuf[0], n)
         remaining -= n
 
 proc respondFile*(req: Request, path, contentType: string,
                   rangeHeader = "", contentDisposition = "", noSniff = false) =
-
     if req.responded: return
     req.responded = true
 
@@ -167,7 +145,7 @@ proc respondFile*(req: Request, path, contentType: string,
                 @[("Content-Type", "application/json; charset=utf-8"),
                     ("Content-Length", $body.len)])
             msg.add body
-            req.socket.sendAll(msg)
+            req.socket.send(msg)
         return
     defer: f.close()
 
@@ -196,47 +174,28 @@ proc respondFile*(req: Request, path, contentType: string,
             writeStatusAndHeaders(req, 200, hs)
             streamFileRange(req.socket, f, 0, size)
 
-func parseRequestLineAndHeaders(req: Request, headerText: string): bool =
-
-    let hlen = headerText.len
-    var lineEnd = headerText.find("\r\n")
-    if lineEnd < 0: lineEnd = hlen
-
-    let sp1 = headerText.find(' ')
-    if sp1 <= 0 or sp1 >= lineEnd: return false
-    var uriEnd = headerText.find(' ', sp1 + 1)
-    if uriEnd < 0 or uriEnd > lineEnd: uriEnd = lineEnd
-    if uriEnd <= sp1 + 1: return false
-    req.httpMethod = headerText[0 ..< sp1]
-    let uri = headerText[sp1 + 1 ..< uriEnd]
-    let q = uri.find('?')
+proc parseRequestLineAndHeaders(req: Request, headerText: string): bool =
+    let lines = headerText.splitLines()
+    let parts = lines[0].split(' ')
+    if parts.len < 2 or parts[0].len == 0 or parts[1].len == 0: return false
+    req.httpMethod = parts[0]
+    let q = parts[1].find('?')
     if q >= 0:
-        req.path = uri[0 ..< q].decodeUrl()
-        req.rawQuery = uri[q + 1 .. ^1]
+        req.path = parts[1][0 ..< q].decodeUrl()
+        req.rawQuery = parts[1][q + 1 .. ^1]
     else:
-        req.path = uri.decodeUrl()
+        req.path = parts[1].decodeUrl()
 
-    var pos = lineEnd + 2
-    while pos < hlen:
-        var eol = headerText.find("\r\n", pos)
-        if eol < 0: eol = hlen
-        let colon = headerText.find(':', pos)
-        if colon >= pos and colon < eol:
-            var ks = pos
-            var ke = colon
-            while ks < ke and headerText[ks] in {' ', '\t'}: inc ks
-            while ke > ks and headerText[ke - 1] in {' ', '\t'}: dec ke
-            var vs = colon + 1
-            var ve = eol
-            while vs < ve and headerText[vs] in {' ', '\t'}: inc vs
-            while ve > vs and headerText[ve - 1] in {' ', '\t'}: dec ve
-            if ke > ks:
-                req.headers.add (headerText[ks ..< ke], headerText[vs ..< ve])
-        pos = eol + 2
+    for i in 1 ..< lines.len:
+        if ':' notin lines[i]: continue
+        let (key, values) = parseHeader(lines[i])
+        # parseHeader splits a comma-separated value; rejoin so lookups see the raw header.
+        if key.len > 0: req.headers.add(key, values.join(", ").strip())
     true
 
 proc setSocketTimeouts(sock: Socket, timeoutMs: int) =
-
+    ## The server's ONLY request timeout: without it a slowloris client pins one of the few
+    ## worker threads forever.
     if timeoutMs <= 0: return
     var tv = Timeval(tv_sec: Time(timeoutMs div 1000),
                      tv_usec: Suseconds((timeoutMs mod 1000) * 1000))
@@ -245,12 +204,10 @@ proc setSocketTimeouts(sock: Socket, timeoutMs: int) =
     discard setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, addr tv, Socklen(sizeof(tv)))
 
 proc handleConnection(sock: Socket, remote: string) =
-
-    var req = Request(socket: sock, remoteAddress: remote)
+    var req = Request(socket: sock, remoteAddress: remote, headers: newHttpHeaders())
     var bodyTemp = ""
     setSocketTimeouts(sock, gRequestTimeoutMs)
     try:
-
         if gRecvBuf.len < RecvChunk: gRecvBuf.setLen(RecvChunk)
         var pending = ""
         var headerEnd = -1
@@ -266,17 +223,13 @@ proc handleConnection(sock: Socket, remote: string) =
                 req.respond(400, $(%*{"error": "Header too large"}))
                 return
         if headerEnd < 0:
-
             if readTimedOut: req.respond(408, $(%*{"error": "Request timeout"}))
             return
-
         let headerText = pending[0 ..< headerEnd]
         var leftover = pending[headerEnd + 4 .. ^1]
-
         if not parseRequestLineAndHeaders(req, headerText):
             req.respond(400, $(%*{"error": "Bad request"}))
             return
-
         var contentLength: int64 = 0
         let clStr = req.header("Content-Length")
         if clStr.len > 0:
@@ -285,10 +238,8 @@ proc handleConnection(sock: Socket, remote: string) =
         if contentLength > gMaxBodyBytes:
             req.respond(413, $(%*{"error": "Payload too large"}))
             return
-
         if contentLength > 0:
             if contentLength > gBodySpillThreshold.int64:
-
                 bodyTemp = genTempPath("pb-body-", ".tmp")
                 req.bodyFilePath = bodyTemp
                 let outF = open(bodyTemp, fmWrite)
@@ -304,11 +255,10 @@ proc handleConnection(sock: Socket, remote: string) =
                     received += n
                 outF.close()
                 if received < contentLength:
-
+                    # Never dispatch a truncated request.
                     req.respond(408, $(%*{"error": "Request timeout"}))
                     return
             else:
-
                 req.body = leftover
                 while req.body.len.int64 < contentLength:
                     let want = int(min((contentLength - req.body.len.int64), RecvChunk.int64))
@@ -318,7 +268,6 @@ proc handleConnection(sock: Socket, remote: string) =
                 if req.body.len.int64 < contentLength:
                     req.respond(408, $(%*{"error": "Request timeout"}))
                     return
-
         gHandler(req)
         if not req.responded:
             req.respond(500, $(%*{"error": "No response"}))
@@ -326,7 +275,6 @@ proc handleConnection(sock: Socket, remote: string) =
         swallowException:
             if not req.responded: req.respond(500, $(%*{"error": "Internal server error"}))
     finally:
-
         if req.bodyFilePath.len > 0:
             swallowException: removeFile(req.bodyFilePath)
         swallowException: sock.close()
@@ -334,7 +282,8 @@ proc handleConnection(sock: Socket, remote: string) =
 var gListener: Socket
 
 proc workerLoop() {.thread.} =
-
+    # The globals are set once in listenAndServe() before any worker starts and only read here;
+    # accept() is thread-safe on Linux.
     {.cast(gcsafe).}:
         while true:
             var client: Socket
@@ -347,12 +296,13 @@ proc workerLoop() {.thread.} =
 
 proc listenAndServe*(port: int, numThreads: int, bodySpillThreshold: int,
                      maxBodyBytes: int64, requestTimeoutMs: int, handler: RequestHandler) =
-
     gHandler = handler
     gBodySpillThreshold = bodySpillThreshold
     gMaxBodyBytes = maxBodyBytes
     gRequestTimeoutMs = requestTimeoutMs
 
+    # buffered = false is REQUIRED: on a buffered socket this server's raw recv + manual send
+    # + immediate close discards the response (client sees a reset). acceptAddr inherits it.
     gListener = newSocket(buffered = false)
     gListener.setSockOpt(OptReuseAddr, true)
     gListener.bindAddr(Port(port), "0.0.0.0")

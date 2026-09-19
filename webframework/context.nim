@@ -22,11 +22,9 @@ func origin*[E](ctx: Ctx[E]): string = ctx.req.header("Origin")
 proc respond*[E](ctx: Ctx[E], statusCode: int, body: string,
                  contentType = "application/json; charset=utf-8",
                  extraHeaders: openArray[(string, string)] = []) =
-
     ctx.req.respond(statusCode, body, contentType, extraHeaders)
 
 template parseJsonBodyOr400*(ctx: untyped): JsonNode =
-
     var node: JsonNode
     try:
         node = parseJson(ctx.req.bodyString())
@@ -36,7 +34,6 @@ template parseJsonBodyOr400*(ctx: untyped): JsonNode =
     node
 
 func errorJson*(msg: string): string =
-
     $(%*{"error": msg})
 
 proc respondError*(req: Request, code: int, msg: string) =

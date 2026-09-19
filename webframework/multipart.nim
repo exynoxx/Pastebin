@@ -23,14 +23,12 @@ const
 
 type
     Scanner = ref object
-
         f: File
         buf: string
         pos: int
         eof: bool
 
 proc fillChunk(s: Scanner) =
-
     if s.eof: return
     if s.pos > 0:
         s.buf = s.buf.substr(s.pos)
@@ -42,16 +40,10 @@ proc fillChunk(s: Scanner) =
     if got == 0: s.eof = true
 
 proc writeExact(f: File, d: openArray[char], lo, hi: int) =
-
-    var i = lo
-    while i <= hi:
-        let n = f.writeBuffer(unsafeAddr d[i], hi - i + 1)
-        if n <= 0:
-            raise newException(MultipartError, "failed writing multipart temp file")
-        i += n
+    if f.writeBuffer(unsafeAddr d[lo], hi - lo + 1) != hi - lo + 1:
+        raise newException(MultipartError, "failed writing multipart temp file")
 
 proc copyUntilNeedle(s: Scanner, needle: string, sink: proc(d: openArray[char])): bool =
-
     while true:
         let idx = s.buf.find(needle, s.pos)
         if idx >= 0:
@@ -62,7 +54,8 @@ proc copyUntilNeedle(s: Scanner, needle: string, sink: proc(d: openArray[char]))
             if s.buf.len > s.pos: sink(s.buf.toOpenArray(s.pos, s.buf.len - 1))
             s.pos = s.buf.len
             return false
-
+        # Hold back the trailing needle.len-1 bytes: they may be the start of a needle that
+        # continues into the next chunk.
         let avail = s.buf.len - s.pos
         let keep = min(needle.len - 1, avail)
         let emitEnd = s.buf.len - keep
@@ -72,7 +65,6 @@ proc copyUntilNeedle(s: Scanner, needle: string, sink: proc(d: openArray[char]))
         fillChunk(s)
 
 proc readLine2(s: Scanner, maxLen: int): tuple[line: string, atEof: bool] =
-
     var res = ""
     while true:
         let idx = s.buf.find('\n', s.pos)
@@ -91,7 +83,6 @@ proc readLine2(s: Scanner, maxLen: int): tuple[line: string, atEof: bool] =
         fillChunk(s)
 
 func extractBoundary(contentTypeHeader: string): string =
-
     let lower = contentTypeHeader.toLowerAscii()
     const key = "boundary="
     let i = lower.find(key)
@@ -106,20 +97,13 @@ func extractBoundary(contentTypeHeader: string): string =
         v = v.strip()
     v
 
-func unquote(v: string): string =
-
-    if v.len >= 2 and v[0] == '"' and v[^1] == '"': v[1 ..< v.len - 1]
-    elif v.len >= 1 and v[0] == '"': v[1 .. ^1]
-    else: v
-
 func parseDisposition(paramsPart: string): tuple[name, filename: string, hasFilename: bool] =
-
     for rawSeg in paramsPart.split(';'):
         let seg = rawSeg.strip()
         let eq = seg.find('=')
         if eq < 0: continue
         let k = seg[0 ..< eq].strip().toLowerAscii()
-        let v = unquote(seg[eq + 1 .. ^1].strip())
+        let v = seg[eq + 1 .. ^1].strip().strip(chars = {'"'})
         if k == "name":
             result.name = v
         elif k == "filename":
@@ -131,28 +115,31 @@ proc parseMultipartImpl(result: var seq[MultipartEntry], bodyPath, contentTypeHe
     if boundary.len == 0:
         raise newException(MultipartError, "no multipart boundary in Content-Type header")
 
+    # A single leading "\n" matches both the spec CRLF delimiter "\r\n--<boundary>" and a
+    # tolerated LF-only one. The stray "\r" a CRLF body leaves is trimmed off the part below.
     let needle = "\n--" & boundary
 
     let f = open(bodyPath, fmRead)
     defer: f.close()
 
+    # Seed with "\n" so the very first delimiter, which has no preceding line break, matches
+    # the same needle as every later one.
     let s = Scanner(f: f, buf: "\n", pos: 0, eof: false)
 
     if not copyUntilNeedle(s, needle, proc(d: openArray[char]) = discard):
         raise newException(MultipartError, "multipart boundary not found in body")
 
     while true:
-
+        # Per-part caps bound each part's size; without this the part COUNT is unbounded and a
+        # 51 MB body of ~6-byte parts allocates ~1 GB of entries.
         if result.len >= MaxParts:
             raise newException(MultipartError, "too many multipart parts")
-
         let (marker, atEof) = readLine2(s, MaxBoundaryLine)
         let mt = marker.strip()
         if mt.startsWith("--"):
             break
         if atEof:
             break
-
         var entry = MultipartEntry()
         var pHasFilename = false
         var headerBytes = 0
@@ -175,15 +162,16 @@ proc parseMultipartImpl(result: var seq[MultipartEntry], bodyPath, contentTypeHe
                     entry.contentType = hline[colon + 1 .. ^1].strip()
             if hEof:
                 break
-
         if pHasFilename:
             entry.isFile = true
             entry.dataFilePath = genTempPath("pastebin-mp-", ".tmp")
-
+            # Register BEFORE streaming so a raise mid-part still exposes this temp file to the
+            # caller's cleanup; the size is patched in below.
             result.add entry
             let outF = open(entry.dataFilePath, fmWrite)
             var sz: int64 = 0
-
+            # Hold back one byte: the final byte is the CRLF's stray "\r" for a spec body and
+            # must be trimmed, but is genuine content for an LF-only body.
             var heldByte: char
             var hasHeld = false
             block:
@@ -202,7 +190,6 @@ proc parseMultipartImpl(result: var seq[MultipartEntry], bodyPath, contentTypeHe
                     heldByte = d[d.len - 1]
                     hasHeld = true
                 discard copyUntilNeedle(s, needle, sink)
-
                 if hasHeld and heldByte != '\r':
                     var one: array[1, char]
                     one[0] = heldByte
@@ -218,20 +205,17 @@ proc parseMultipartImpl(result: var seq[MultipartEntry], bodyPath, contentTypeHe
                     raise newException(MultipartError, &"form field '{name}' exceeds maximum size")
                 val.add d
             discard copyUntilNeedle(s, needle, sink)
-
             if val.len > 0 and val[^1] == '\r':
                 val.setLen(val.len - 1)
             entry.value = val
             result.add entry
 
 proc cleanupEntries*(entries: seq[MultipartEntry]) =
-
     for e in entries:
         if e.dataFilePath.len > 0:
             swallowException: removeFile(e.dataFilePath)
 
 proc parseMultipart*(bodyPath: string, contentTypeHeader: string): seq[MultipartEntry] =
-
     try:
         parseMultipartImpl(result, bodyPath, contentTypeHeader)
     except CatchableError:

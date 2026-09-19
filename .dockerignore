@@ -3,3 +3,5 @@
 pastebin-frontend/build
 **/*.log
 .taskenv
+.env
+*.md

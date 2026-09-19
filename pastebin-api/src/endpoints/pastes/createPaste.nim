@@ -27,7 +27,7 @@ proc createPasteRecord*(cfg: AppConfig, title, content, visibilityIn, ownerIp: s
     quota.ensureWithinQuota(ownerIp, byteCount, cfg.maxStorageBytesPerIp)
 
     var p = Paste(id: id, title: ttl, size: byteCount, visibility: visibility, createdAt: timeutil.nowMillis())
-    if byteCount <= cfg.inlinePasteMaxBytes:
+    if byteCount <= config.InlinePasteMaxBytes:
         p.content = content
         p.isTruncated = false
         p.blobId = BlobId("")

@@ -1,7 +1,8 @@
+# --platform=$BUILDPLATFORM: the React build is arch-neutral, don't run npm under QEMU.
 FROM --platform=$BUILDPLATFORM node:20-alpine AS build
 WORKDIR /app
 COPY pastebin-frontend/package*.json ./
-RUN npm ci || npm install
+RUN npm ci
 COPY pastebin-frontend/ ./
 RUN npm run build
 

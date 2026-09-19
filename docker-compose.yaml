@@ -1,10 +1,10 @@
 services:
   pastebin-api:
+    image: ${REGISTRY:-127.0.0.1:5000}/pastebin-api:rpi
     build:
+      # Repo root, NOT ./pastebin-api: the Dockerfile COPYs webframework/ and common/ too.
       context: .
       dockerfile: pastebin-api/Dockerfile
-    expose:
-      - "8080"
     environment:
       - WORKER_THREADS=${WORKER_THREADS:-8}
       - SQLITE_PATH=/data/db/pastebin.db
@@ -13,6 +13,8 @@ services:
       - MAX_REQUEST_BYTES=${MAX_REQUEST_BYTES:-53477376}
       - MAX_FILE_UPLOAD_BYTES=${MAX_FILE_UPLOAD_BYTES:-52428800}
       - MAX_STORAGE_BYTES_PER_IP=${MAX_STORAGE_BYTES_PER_IP:-104857600}
+      - NTFY_TOPIC=${NTFY_TOPIC:-}
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-}
       - ADMIN_TOKEN=${ADMIN_TOKEN:-}
     volumes:
       - blob-data:/data/blobs
@@ -20,8 +22,10 @@ services:
       - log-data:/data/logs
     networks:
       - pastebin-network
+    restart: unless-stopped
 
   nginx:
+    image: ${REGISTRY:-127.0.0.1:5000}/pastebin-nginx:rpi
     build:
       context: .
       dockerfile: nginx/Dockerfile

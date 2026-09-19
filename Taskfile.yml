@@ -11,13 +11,14 @@ vars:
   PI_HOST: '{{.PI_USER}}@{{.PI_IP}}'
   PLATFORM: linux/arm64
   REG_PORT: '5000'
+  # The build machine pushes to PI_IP:5000; the Pi pulls from its own 127.0.0.1:5000
+  # (127.0.0.0/8 is insecure-trusted by default). Same registry, two addresses.
   PUSH_REGISTRY: '{{.PI_IP}}:{{.REG_PORT}}'
   BUILDER: pastebin-builder
-  PI_DATA_DIR: '{{.PI_DATA_DIR | default ""}}'
   DATA_UUID: '{{.DATA_UUID | default ""}}'
-  API_CONTAINER: '{{.API_CONTAINER | default "deploy-pastebin-api-1"}}'
   SSH: '{{if .PI_PASS}}sshpass -e {{end}}ssh -o StrictHostKeyChecking=accept-new'
   SCP: '{{if .PI_PASS}}sshpass -e {{end}}scp -o StrictHostKeyChecking=accept-new'
+  COMPOSE_FILES: '-f docker-compose.yaml -f docker-compose.rpi.yaml'
 
 tasks:
   default:
@@ -31,16 +32,9 @@ tasks:
     cmds:
       - cmd: |
           set -euo pipefail
-          PI_DATA_DIR='{{.PI_DATA_DIR}}'; DATA_UUID='{{.DATA_UUID}}'
-          if [ -n "$PI_DATA_DIR" ]; then
-            BASE="$PI_DATA_DIR"
-          elif [ -n "$DATA_UUID" ]; then
-            DM="$({{.SSH}} {{.PI_HOST}} "findmnt -rno TARGET -S UUID=$DATA_UUID | head -1")"
-            test -n "$DM" || { echo "!! data disk $DATA_UUID is not mounted on {{.PI_HOST}}"; exit 1; }
-            BASE="$DM/pastebin"
-          else
-            echo "!! set PI_DATA_DIR or DATA_UUID in .taskenv"; exit 1
-          fi
+          DM="$({{.SSH}} {{.PI_HOST}} "findmnt -rno TARGET -S UUID={{.DATA_UUID}} | head -1")"
+          test -n "$DM" || { echo "!! data disk {{.DATA_UUID}} is not mounted on {{.PI_HOST}}"; exit 1; }
+          BASE="$DM/pastebin"
           echo "==> Pi registry storage: $BASE/registry  (published on :{{.REG_PORT}})"
           {{.SSH}} {{.PI_HOST}} "sudo mkdir -p '$BASE/registry' && \
             docker rm -f pastebin-registry >/dev/null 2>&1 || true; \
@@ -64,7 +58,6 @@ tasks:
             --config "$TOML" \
             --bootstrap
           rm -f "$TOML"
-          echo "==> Retiring obsolete build-machine registry, if any"
           docker rm -f pastebin-registry >/dev/null 2>&1 || true
           echo "==> Done. Build + deploy with: task"
 
@@ -97,51 +90,41 @@ tasks:
     cmds:
       - cmd: |
           set -euo pipefail
-          PI_DATA_DIR='{{.PI_DATA_DIR}}'; DATA_UUID='{{.DATA_UUID}}'
-          if [ -n "$PI_DATA_DIR" ]; then
-            BASE="$PI_DATA_DIR"
-          elif [ -n "$DATA_UUID" ]; then
-            DM="$({{.SSH}} {{.PI_HOST}} "findmnt -rno TARGET -S UUID=$DATA_UUID | head -1")"
-            test -n "$DM" || { echo "!! data disk $DATA_UUID is not mounted on {{.PI_HOST}}"; exit 1; }
-            BASE="$DM/pastebin"
-          else
-            echo "!! set PI_DATA_DIR or DATA_UUID in .taskenv"; exit 1
-          fi
+          DM="$({{.SSH}} {{.PI_HOST}} "findmnt -rno TARGET -S UUID={{.DATA_UUID}} | head -1")"
+          test -n "$DM" || { echo "!! data disk {{.DATA_UUID}} is not mounted on {{.PI_HOST}}"; exit 1; }
+          BASE="$DM/pastebin"
           echo "==> Ensuring data + deploy dirs on the Pi (blobs/db/logs owned by app uid 1654)"
           {{.SSH}} {{.PI_HOST}} "sudo mkdir -p '$BASE/blobs' '$BASE/db' '$BASE/logs' && \
             sudo chown 1654:1654 '$BASE/blobs' '$BASE/db' '$BASE/logs' && \
             mkdir -p '$BASE/deploy'"
           echo "==> Syncing compose + .env to {{.PI_HOST}}:$BASE/deploy"
-          {{.SCP}} docker-compose.rpi.yaml .env {{.PI_HOST}}:"$BASE/deploy/"
+          {{.SCP}} docker-compose.yaml docker-compose.rpi.yaml .env {{.PI_HOST}}:"$BASE/deploy/"
+          # So a bare `docker compose up` on the Pi can't load the base file alone (named volumes
+          # instead of the btrfs bind mounts => the site looks wiped).
+          {{.SSH}} {{.PI_HOST}} "echo COMPOSE_FILE=docker-compose.yaml:docker-compose.rpi.yaml >> '$BASE/deploy/.env'"
           echo "==> Pull + up on the Pi (data under $BASE; app config from the pushed .env)"
           {{.SSH}} {{.PI_HOST}} "cd '$BASE/deploy' && \
             BLOB_HOST_PATH='$BASE/blobs' \
             DB_HOST_PATH='$BASE/db' \
             LOG_HOST_PATH='$BASE/logs' \
-            docker compose -f docker-compose.rpi.yaml pull && \
+            docker compose {{.COMPOSE_FILES}} pull && \
             BLOB_HOST_PATH='$BASE/blobs' \
             DB_HOST_PATH='$BASE/db' \
             LOG_HOST_PATH='$BASE/logs' \
-            docker compose -f docker-compose.rpi.yaml up -d"
+            docker compose {{.COMPOSE_FILES}} up -d"
           echo "==> Deployed. Check: task ps"
 
   funnel:
     desc: One-time — install Tailscale on the Pi & expose the site publicly via Funnel (HTTPS)
+    # Admin-console prereqs, once: MagicDNS on, HTTPS certs on, Funnel allowed for the node.
     cmds:
       - cmd: |
           set -euo pipefail
-          {{.SSH}} {{.PI_HOST}} "PI_DATA_DIR='{{.PI_DATA_DIR}}' DATA_UUID='{{.DATA_UUID}}' bash -s" <<'REMOTE'
+          {{.SSH}} {{.PI_HOST}} "DATA_UUID='{{.DATA_UUID}}' bash -s" <<'REMOTE'
           set -euo pipefail
-          if [ -n "$PI_DATA_DIR" ]; then
-            BASE="$PI_DATA_DIR"
-          elif [ -n "$DATA_UUID" ]; then
-            DM="$(findmnt -rno TARGET -S UUID="$DATA_UUID" | head -1)"
-            test -n "$DM" || { echo "!! data disk not mounted on the Pi"; exit 1; }
-            BASE="$DM/pastebin"
-          else
-            echo "!! set PI_DATA_DIR or DATA_UUID in .taskenv"; exit 1
-          fi
-          cd "$BASE/deploy"
+          DM="$(findmnt -rno TARGET -S UUID="$DATA_UUID" | head -1)"
+          test -n "$DM" || { echo "!! data disk not mounted on the Pi"; exit 1; }
+          cd "$DM/pastebin/deploy"
           set -a; . ./.env; set +a
           : "${TS_AUTHKEY:?set TS_AUTHKEY in the Pi's .env}"
           command -v tailscale >/dev/null 2>&1 || curl -fsSL https://tailscale.com/install.sh | sh
@@ -158,4 +141,4 @@ tasks:
   logs:
     desc: Follow the API logs on the Pi (Ctrl-C to stop)
     cmds:
-      - '{{.SSH}} {{.PI_HOST}} "docker logs --tail 80 -f {{.API_CONTAINER}}"'
+      - '{{.SSH}} {{.PI_HOST}} "docker logs --tail 80 -f deploy-pastebin-api-1"'

@@ -1,4 +1,8 @@
+# Cross-compile without QEMU: Nim->C natively on $BUILDPLATFORM, then zig cc to the target.
+# Target glibc, NOT musl: libsqlite3/openssl are dlopen'd at runtime and zig's musl output has no
+# dynamic loader. Build context is the REPO ROOT (webframework/ and common/ must be copied in).
 ARG ZIG_VERSION=0.13.0
+# Low enough to run on the runtime image's glibc (bookworm = 2.36).
 ARG GLIBC_VERSION=2.31
 
 FROM --platform=$BUILDPLATFORM nimlang/nim:2.2.4-alpine AS build

@@ -1,7 +1,3 @@
-## GET /api/pastes/{id}/raw — full raw content: from the write queue while the paste is still
-## unwritten, else a streamed blob (Range-capable) or inline text from SQLite. Not the read cache,
-## which holds only the display shape — a preview for a large paste.
-
 import std/options
 import ../routes
 referencing db

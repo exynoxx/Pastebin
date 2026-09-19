@@ -1,5 +1,3 @@
-## GET /api/pastes — the most recent public pastes/files (default 10, ?limit=N).
-
 import ../routes
 referencing db
 import ../../json

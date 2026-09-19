@@ -1,6 +1,3 @@
-## POST /api/files/create-paste-from-file — make a paste that points at an already-uploaded file.
-## Reuses the paste-creation pipeline that lives in the create-paste slice.
-
 import std/[json, strutils, options]
 import ../routes
 import ../../types, ../../apperrors

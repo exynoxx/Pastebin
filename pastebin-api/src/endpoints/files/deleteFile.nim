@@ -1,5 +1,3 @@
-## DELETE /api/files/{id} — delete a file and its backing blob.
-
 import std/[json, options]
 import ../routes, ../admin/guard
 import ../../types

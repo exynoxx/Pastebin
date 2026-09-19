@@ -1,5 +1,3 @@
-## GET /api/admin/pastes — every paste AND file regardless of visibility, newest first (admin only).
-
 import ../routes, guard
 import ../../json
 referencing db

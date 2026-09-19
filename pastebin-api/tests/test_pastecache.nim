@@ -2,7 +2,7 @@ import std/[unittest, options, strutils]
 import ../src/types
 import ../src/pastecache
 
-proc repeat(n: int): string = strutils.repeat('x', n)   # an n-byte string, for explicit budget math
+proc repeat(n: int): string = strutils.repeat('x', n)
 
 proc paste(id, content: string): Paste =
   Paste(id: id, title: id, size: content.len.int64, isTruncated: false,
@@ -27,7 +27,7 @@ suite "pastecache (read cache)":
     initPasteCache(100)
     put(paste("a", repeat(40)))
     put(paste("b", repeat(40)))
-    put(paste("c", repeat(40)))     # needs 40 of the 20 free bytes -> evicts a
+    put(paste("c", repeat(40)))
     check get("a").isNone
     check get("b").isSome
     check get("c").isSome
@@ -36,7 +36,7 @@ suite "pastecache (read cache)":
     initPasteCache(100)
     put(paste("a", repeat(40)))
     put(paste("b", repeat(40)))
-    discard get("a")                # a is now MRU; b is LRU
+    discard get("a")
     put(paste("c", repeat(40)))
     check get("b").isNone
     check get("a").isSome
@@ -45,7 +45,7 @@ suite "pastecache (read cache)":
     initPasteCache(100)
     put(paste("a", repeat(40)))
     put(paste("a", repeat(40)))
-    put(paste("b", repeat(60)))     # only fits if a is counted once
+    put(paste("b", repeat(60)))
     check get("a").isSome
     check get("b").isSome
 

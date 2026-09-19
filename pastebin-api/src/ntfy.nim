@@ -1,8 +1,3 @@
-## Fire-and-forget ntfy.sh push notifier.
-## Silent no-op unless NTFY_TOPIC is set. A single background thread drains a channel and does
-## one JSON POST per event with a 5s timeout, swallowing all errors so a slow/unreachable ntfy
-## can never block or fail a request.
-
 import std/[httpclient, json, strutils, strformat]
 import config, types
 import common/templates
@@ -17,17 +12,15 @@ var
     gEnabled: bool
 
 proc worker() {.thread.} =
-    # gServer/gTopic/gPublicBase are set once in initNtfy before this thread starts and only
-    # read here, so the global-access is safe despite Nim's conservative gcsafe check.
+
     {.cast(gcsafe).}:
-        # One client for the lifetime of the (single) worker thread: httpclient reuses the
-        # keep-alive connection, so we don't redo DNS/TLS/connection setup on every notification.
+
         let client = newHttpClient(timeout = 5000)
         client.headers = newHttpHeaders({"Content-Type": "application/json"})
         defer: client.close()
         while true:
             let msg = gChan.recv()
-            swallowException: # swallow: ntfy must never affect the request path
+            swallowException:
                 let payload = %*{
                     "topic": gTopic,
                     "title": msg.title,

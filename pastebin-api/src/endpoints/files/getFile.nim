@@ -1,5 +1,3 @@
-## GET /api/files/{id} — file metadata.
-
 import std/options
 import ../routes, ../../json
 referencing db

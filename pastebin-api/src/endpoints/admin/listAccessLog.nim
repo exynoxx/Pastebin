@@ -1,8 +1,3 @@
-## GET /api/admin/access-log — one page of access-log rows, newest first (admin only).
-##
-## Paged with `?before=<id>` — the id of the last row of the page just shown — so the admin view can
-## walk back through the whole table 100 rows at a time. A short page means there is nothing older.
-
 import ../routes, guard
 import ../../json
 referencing accesslog

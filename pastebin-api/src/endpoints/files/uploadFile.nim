@@ -1,5 +1,3 @@
-## POST /api/files/upload — multipart single-file upload (streams the body straight into a blob).
-
 import std/[options, strformat]
 import ../routes, ../../json
 import ../../types, ../../apperrors, webframework/multipart
@@ -35,7 +33,7 @@ proc handleUploadFile*(ctx: Ctx) =
             raise newException(PayloadTooLargeError,
                 &"File size exceeds the maximum allowed size of {ctx.cfg.maxFileUploadBytes div (1024*1024)}MB")
         quota.ensureWithinQuota(ctx.ip, entry.size, ctx.cfg.maxStorageBytesPerIp)
-        # Stream the spilled request-body part straight into a blob (flat memory).
+
         let (blobId, size) = blobstore.saveFromFile(entry.dataFilePath)
         let f = StoredFile(
             id: ids.newId(),

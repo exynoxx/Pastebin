@@ -1,5 +1,3 @@
-## GET /api/files/{id}/raw — view the file inline (X-Content-Type-Options: nosniff).
-
 import std/options
 import ../routes
 import ../../types

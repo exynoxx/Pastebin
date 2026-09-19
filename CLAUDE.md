@@ -50,7 +50,7 @@ IDs, `{"id"}`-only create responses). Edit the Nim tree to change runtime behavi
 structure under `pastebin-api/src/`:
 
 - `main.nim` — entrypoint/wiring. `config.nim` — env-var limits + defaults. A couple of never-tuned
-  limits (`pastePreviewChars`, `untitledTitleMaxChars`) are fixed constants, not env vars.
+  limits (`pastePreviewChars`, `titleMaxChars`) are fixed constants, not env vars.
 - **`endpoints/routes.nim` — the route map** (verb → path → handler). Start here to find any
   endpoint. One handler per file under `endpoints/{pastes,files,admin}/`: createPaste,
   rawPaste (`/api/pastes/{id}/raw` streams full text), recentPastes, getPaste; uploadFile,

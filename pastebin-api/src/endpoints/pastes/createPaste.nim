@@ -16,9 +16,10 @@ referencing writequeue
 
 const
     PastePreviewChars = 8_192      ## chars kept in the stored inline preview of a large paste
-    UntitledTitleMaxChars = 40     ## cap on a title auto-derived from the first content line
+    TitleMaxChars = 100            ## cap on a title, whether client-supplied or derived
 
-func deriveTitle(content: string, maxChars: int): string
+func capTitle(s: string): string
+func deriveTitle(content: string): string
 func buildPreview(content: string, previewChars: int): string
 
 proc createPasteRecord*(cfg: AppConfig, title, content, visibilityIn, ownerIp: string): Paste =
@@ -27,8 +28,8 @@ proc createPasteRecord*(cfg: AppConfig, title, content, visibilityIn, ownerIp: s
     ## CacheFullError (-> 429) when the write queue is at capacity.
     ## Paste content is bounded only by the global request cap (maxRequestBytes), not a per-paste limit.
     let id = ids.newId()
-    let ttl = if title.strip().len == 0: deriveTitle(content, UntitledTitleMaxChars)
-              else: title.strip()
+    let ttl = if title.strip().len == 0: deriveTitle(content)
+              else: capTitle(title.strip())
     let byteCount = content.len.int64   # Nim strings are bytes => UTF-8 byte count
     let visibility = types.normalizeVisibility(visibilityIn)
 
@@ -71,8 +72,13 @@ proc handleCreatePaste*(ctx: Ctx) =
     except CacheFullError as e:
         ctx.req.respond(429, errorJson(e.msg), extraHeaders = [("Retry-After", "5")])
 
-func deriveTitle(content: string, maxChars: int): string =
-    ## First non-empty line, trimmed and capped at maxChars chars ("…" appended when cut).
+func capTitle(s: string): string =
+    ## Cap a title at TitleMaxChars runes ("…" appended when cut).
+    if s.runeLen <= TitleMaxChars: s
+    else: s.runeSubStr(0, TitleMaxChars).strip(leading = false, trailing = true) & "…"
+
+func deriveTitle(content: string): string =
+    ## First non-empty line, trimmed and capped like any other title.
     var firstLine = ""
     for rawLine in content.split('\n'):
         let line = rawLine.strip()
@@ -81,9 +87,7 @@ func deriveTitle(content: string, maxChars: int): string =
             break
     if firstLine.len == 0:
         return "Untitled"
-    if firstLine.runeLen <= maxChars:
-        return firstLine
-    firstLine.runeSubStr(0, maxChars).strip(leading = false, trailing = true) & "…"
+    capTitle(firstLine)
 
 func buildPreview(content: string, previewChars: int): string =
     if content.runeLen <= previewChars:

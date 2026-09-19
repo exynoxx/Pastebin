@@ -36,6 +36,8 @@ const
     MaxHeaderBytes = 64 * 1024        ## cap on a single part's header block (anti-OOM on malformed input).
     MaxFieldValueBytes = 1'i64 shl 20 ## 1 MB cap on an in-memory (non-file) field value.
     MaxBoundaryLine = 4096            ## a boundary/delimiter line should be tiny.
+    MaxParts = 2048                   ## cap on parts per body (anti-OOM: see the loop guard).
+                                      ## Generous for a folder upload; the point is that it is finite.
 
 type
     Scanner = ref object
@@ -185,6 +187,12 @@ proc parseMultipartImpl(result: var seq[MultipartEntry], bodyPath, contentTypeHe
         raise newException(MultipartError, "multipart boundary not found in body")
 
     while true:
+        # Per-part caps bound each part's SIZE, but without this the part COUNT is unbounded: a
+        # ~6-byte part ("\n--x\n\n") yields a ~96-byte entry, so a 51 MB body of empty parts
+        # allocates ~1 GB of `result` — an OOM kill from one request.
+        if result.len >= MaxParts:
+            raise newException(MultipartError, "too many multipart parts")
+
         # After a delimiter's boundary token: an empty line introduces a part; "--" closes the body.
         let (marker, atEof) = readLine2(s, MaxBoundaryLine)
         let mt = marker.strip()

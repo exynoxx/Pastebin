@@ -94,6 +94,19 @@ proc initDb*(sqlitePath: string) =
         );
     """)
 
+    db.exec(sql"""
+        CREATE TABLE IF NOT EXISTS access_log (
+                id          INTEGER PRIMARY KEY,   -- rowid: monotonic, and the retention cursor
+                at          INTEGER NOT NULL,      -- request arrival, epoch millis UTC
+                ip          TEXT NOT NULL,
+                verb        TEXT NOT NULL,
+                path        TEXT NOT NULL,
+                status      INTEGER NOT NULL,
+                duration_ms INTEGER NOT NULL
+        );
+    """)
+    # No index: the only query is "newest first", which the INTEGER PRIMARY KEY already orders.
+
     # Idempotent migrations for DBs created by older builds.
     db.addColumnIfMissing("pastes", "owner_ip", "TEXT")
     db.addColumnIfMissing("files", "owner_ip", "TEXT")
@@ -259,3 +272,35 @@ proc deleteBan*(ip: string): bool =
     withLock gWriteLock:
         affected = conn().execAffectedRows(sql"DELETE FROM banned_ips WHERE ip = ?;", ip)
     affected > 0
+
+# ---- access log ------------------------------------------------------------
+# The middleware + buffering live in accesslog.nim; only the SQL is here.
+
+proc insertAccessLog*(entries: seq[AccessEntry]) =
+    ## Append a batch of access-log rows in ONE transaction — the flusher's periodic drain, so a
+    ## busy second costs one commit instead of one INSERT+commit per request. Rows are kept
+    ## forever: no rotation, no cap. At this box's traffic (~6k requests/month) the table grows a
+    ## few hundred KB a year; prune by hand if that ever stops being true.
+    returnif: entries.len == 0
+    withLock gWriteLock:
+        let db = conn()
+        db.exec(sql"BEGIN;")
+        try:
+            for e in entries:
+                db.exec(sql"""
+                    INSERT INTO access_log (at, ip, verb, path, status, duration_ms)
+                    VALUES (?, ?, ?, ?, ?, ?);
+                """, $e.at, e.ip, e.verb, e.path, $e.status, $e.durationMs)
+            db.exec(sql"COMMIT;")
+        except CatchableError:
+            db.exec(sql"ROLLBACK;")   # never leave the connection inside a transaction
+            raise
+
+proc selectRecentAccessLog*(limit: int): seq[AccessEntry] =
+    ## Newest-first access-log rows (admin view).
+    for r in conn().getAllRows(sql"""
+        SELECT at, ip, verb, path, status, duration_ms FROM access_log ORDER BY id DESC LIMIT ?;
+    """, $limit):
+        result.add AccessEntry(
+            at: int64OrZero(r[0]), ip: r[1], verb: r[2], path: r[3],
+            status: int64OrZero(r[4]).int, durationMs: int64OrZero(r[5]).int)

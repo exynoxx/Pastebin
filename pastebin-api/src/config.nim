@@ -29,9 +29,8 @@ type
         port*: int                     # PORT              8080
         workerThreads*: int            # WORKER_THREADS     tuned below the Pi's cores*10
         requestTimeoutMs*: int         # REQUEST_TIMEOUT_MS 30000 (recv/send idle timeout; frees a worker from a stalled client)
-        accessLogPath*: string         # ACCESS_LOG_PATH        "" => disabled
-        accessLogMaxBytes*: int64      # ACCESS_LOG_MAX_BYTES   5 MB (size-based rotation)
-        accessLogFlushMs*: int         # ACCESS_LOG_FLUSH_MS    5000 (buffer flush interval)
+        accessLogPath*: string         # ACCESS_LOG_PATH        "" => disabled; also the legacy plaintext log imported at startup
+        accessLogFlushMs*: int         # ACCESS_LOG_FLUSH_MS    30000 (buffer flush interval)
 
 proc getLong(key: string, fallback: int64): int64 =
     ## Parse an env var or fall back to a default. Base-10.
@@ -59,6 +58,5 @@ proc loadConfig*(): AppConfig =
     result.workerThreads           = getLong("WORKER_THREADS", 8).int
     result.requestTimeoutMs        = getLong("REQUEST_TIMEOUT_MS", 30_000).int   # recv/send idle timeout
     result.accessLogPath           = getEnv("ACCESS_LOG_PATH", "")
-    result.accessLogMaxBytes       = getLong("ACCESS_LOG_MAX_BYTES", 5_242_880)   # 5 MB
-    result.accessLogFlushMs        = getLong("ACCESS_LOG_FLUSH_MS", 5_000).int    # 5 s
+    result.accessLogFlushMs        = getLong("ACCESS_LOG_FLUSH_MS", 30_000).int   # 30 s
     result.cacheMaxBytes           = getLong("CACHE_MAX_BYTES", 134_217_728)   # 128 MB

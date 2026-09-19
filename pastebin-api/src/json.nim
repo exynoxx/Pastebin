@@ -24,6 +24,7 @@ func bannedIpJson*(b: BannedIp): string = $(%b)
 func bansJson*(items: seq[BannedIp]): string = $(%items)
 func adminContentJson*(rows: seq[AdminContentRow]): string = $(%rows)
     ## Admin-only content list (carries fields no public builder emits: ownerIp, hasBlob).
+func accessLogJson*(entries: seq[AccessEntry]): string = $(%entries)
 
 func withoutBlobId(x: JsonNode): JsonNode =
     result = x

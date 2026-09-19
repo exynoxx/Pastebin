@@ -361,23 +361,22 @@ export function Admin() {
     );
   }
 
-  // Renders one access-log line: timestamp · ip · method · path · status · duration, plus the
+  // Renders one access-log row: timestamp · ip · method · path · status · duration, plus the
   // ban control for that line's IP — the whole point of reading the log.
   function renderLogEntry(e, i) {
-    const status = parseInt(e.status, 10);
     const statusColor =
-      status >= 400 ? '#d32f2f' : status >= 200 && status < 300 ? '#2e7d32' : 'inherit';
+      e.status >= 400 ? '#d32f2f' : e.status >= 200 && e.status < 300 ? '#2e7d32' : 'inherit';
     const isBanned = bannedIps.has(e.ip);
     return (
       <li key={i} className="recent-paste-item">
         <div className="paste-header" style={{ marginBottom: 0 }}>
           <div className="paste-meta" style={{ flex: 1 }}>
-            {e.timestamp}
-            {` · ${e.ip} · ${e.method} `}
+            {new Date(e.at).toLocaleString()}
+            {` · ${e.ip} · ${e.verb} `}
             {e.path}
             {' · '}
             <span style={{ color: statusColor, fontWeight: 600 }}>{e.status}</span>
-            {` · ${e.duration}`}
+            {` · ${e.durationMs}ms`}
             {isBanned && <span style={{ color: '#d32f2f', fontWeight: 600 }}> · banned</span>}
           </div>
           <div className="paste-actions">

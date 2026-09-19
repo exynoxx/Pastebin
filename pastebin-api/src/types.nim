@@ -61,6 +61,16 @@ type
         reason*: string        ## free text; "auto: …" for bans the probe rule raised
         bannedAt*: int64       ## Unix epoch milliseconds, UTC
 
+    # One request as recorded by the access-log middleware (see accesslog.nim), one row of the
+    # `access_log` table. Buffered in memory and written in batches, never one row per request.
+    AccessEntry* = object
+        at*: int64             ## request arrival, Unix epoch milliseconds, UTC
+        ip*: string
+        verb*: string          ## HTTP method — `method` is a Nim keyword, so `verb` on the record
+        path*: string
+        status*: int           ## status the chain produced (500 when it unwound without one)
+        durationMs*: int
+
     # Result of resolving a downloadable file to its on-disk blob.
     DownloadData* = object
         contentType*: string

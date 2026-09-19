@@ -86,6 +86,14 @@ proc initDb*(sqlitePath: string) =
         );
     """)
 
+    db.exec(sql"""
+        CREATE TABLE IF NOT EXISTS banned_ips (
+                ip        TEXT PRIMARY KEY,
+                reason    TEXT NOT NULL,
+                banned_at INTEGER NOT NULL
+        );
+    """)
+
     # Idempotent migrations for DBs created by older builds.
     db.addColumnIfMissing("pastes", "owner_ip", "TEXT")
     db.addColumnIfMissing("files", "owner_ip", "TEXT")
@@ -220,3 +228,34 @@ proc sumUsageForOwner*(ownerIp: string): int64 =
             + (SELECT COALESCE(SUM(size), 0) FROM files  WHERE owner_ip = ?);
     """, ownerIp, ownerIp)
     int64OrZero(v)
+
+# ---- banned IPs ------------------------------------------------------------
+# Enforcement (and the admin endpoints) live in endpoints/admin/bans.nim; only the SQL is here.
+
+proc isIpBanned*(ip: string): bool =
+    ## Hit on every non-admin request, so it stays a single primary-key lookup.
+    # ponytail: one indexed read per request, no in-memory cache. Bans are a handful of rows and
+    # SQLite serves this from page cache; add a shared set (invalidated on upsert/delete) only if
+    # it ever shows up in a profile.
+    conn().getValue(sql"SELECT 1 FROM banned_ips WHERE ip = ? LIMIT 1;", ip).len > 0
+
+proc selectBans*(): seq[BannedIp] =
+    ## Every ban, newest first.
+    for r in conn().getAllRows(sql"SELECT ip, reason, banned_at FROM banned_ips ORDER BY banned_at DESC;"):
+        result.add BannedIp(ip: r[0], reason: r[1], bannedAt: int64OrZero(r[2]))
+
+proc upsertBan*(ip, reason: string, bannedAt: int64) =
+    ## Ban an IP, or refresh the reason/timestamp of an existing ban. Idempotent by design: the
+    ## auto-ban rule re-bans an address that is already banned without erroring.
+    withLock gWriteLock:
+        conn().exec(sql"""
+            INSERT INTO banned_ips (ip, reason, banned_at) VALUES (?, ?, ?)
+            ON CONFLICT(ip) DO UPDATE SET reason = excluded.reason, banned_at = excluded.banned_at;
+        """, ip, reason, $bannedAt)
+
+proc deleteBan*(ip: string): bool =
+    ## Lift a ban; true when a row was actually removed.
+    var affected: int64 = 0
+    withLock gWriteLock:
+        affected = conn().execAffectedRows(sql"DELETE FROM banned_ips WHERE ip = ?;", ip)
+    affected > 0

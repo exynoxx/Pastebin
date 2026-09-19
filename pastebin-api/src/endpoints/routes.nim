@@ -40,10 +40,11 @@ import
     pastes/recentPastes, pastes/createPaste, pastes/getPaste, pastes/rawPaste,
     files/uploadFile, files/uploadFolder, files/createPasteFromFile,
     files/getFile, files/deleteFile, files/downloadFile, files/viewFile,
-    admin/listPastes, admin/deletePaste, admin/listAccessLog
+    admin/listPastes, admin/deletePaste, admin/listAccessLog, admin/bans
 
 func registerRoutes*(): RouteTable[AppConfig] =
     result.use(accesslog.accessLog())   # outermost: records every access, including 404s and nginx-shed retries
+    result.use(banGate())               # inside the log, so banned attempts are still recorded
     result.get(   "/api/pastes",                       handleRecentPastes)
     result.post(  "/api/pastes",                       handleCreatePaste)
     result.get(   "/api/pastes/{id}",                  handleGetPaste)
@@ -60,3 +61,6 @@ func registerRoutes*(): RouteTable[AppConfig] =
     result.get(   "/api/admin/pastes",                 handleAdminListPastes)
     result.delete("/api/admin/pastes/{id}",            handleAdminDeletePaste)
     result.get(   "/api/admin/access-log",             handleAdminAccessLog)
+    result.get(   "/api/admin/bans",                   handleAdminListBans)
+    result.post(  "/api/admin/bans",                   handleAdminBanIp)
+    result.delete("/api/admin/bans/{ip}",              handleAdminUnbanIp)

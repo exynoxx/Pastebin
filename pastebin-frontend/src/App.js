@@ -3,6 +3,7 @@ import { BrowserRouter as Router, Routes, Route, useNavigate, useParams } from '
 
 import {PasteView} from "./pages/PasteView"
 import {Admin} from "./pages/Admin"
+import {Banned} from "./pages/Banned"
 
 import { PasteList } from './components/PasteList';
 import { Loading } from './components/Loading';
@@ -583,6 +584,7 @@ function App() {
           <Route path="/paste/:id" element={<PasteView />} />
           <Route path="/files/:id" element={<FileView />} />
           <Route path="/admin" element={<Admin />} />
+          <Route path="/banned" element={<Banned />} />
         </Routes>
       </div>
     </Router>

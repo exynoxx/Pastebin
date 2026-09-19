@@ -23,8 +23,9 @@ export function Admin() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [groupByIp, setGroupByIp] = useState(false);
-  const [view, setView] = useState('content'); // 'content' | 'accesslog'
+  const [view, setView] = useState('content'); // 'content' | 'accesslog' | 'bans'
   const [logEntries, setLogEntries] = useState([]);
+  const [bans, setBans] = useState([]);
   const navigate = useNavigate();
 
   // Reads the stored token, prompting once if it's missing.
@@ -56,14 +57,32 @@ export function Admin() {
   }, []);
 
   // Access log lives in a flat file the API reads back; loaded lazily when its tab is opened.
+  // The ban list rides along so each log row can show whether its IP is already banned.
   const loadAccessLog = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const response = await axios.get('/admin/access-log', { headers: authHeader() });
-      setLogEntries(response.data);
+      const [log, banList] = await Promise.all([
+        axios.get('/admin/access-log', { headers: authHeader() }),
+        axios.get('/admin/bans', { headers: authHeader() }),
+      ]);
+      setLogEntries(log.data);
+      setBans(banList.data);
     } catch (err) {
       setError(handleAuthError(err, 'Failed to load access log'));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadBans = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await axios.get('/admin/bans', { headers: authHeader() });
+      setBans(response.data);
+    } catch (err) {
+      setError(handleAuthError(err, 'Failed to load bans'));
     } finally {
       setLoading(false);
     }
@@ -77,7 +96,34 @@ export function Admin() {
     setView('accesslog');
     loadAccessLog();
   };
-  const refresh = () => (view === 'content' ? loadPastes() : loadAccessLog());
+  const showBans = () => {
+    setView('bans');
+    loadBans();
+  };
+  const refresh = () =>
+    view === 'content' ? loadPastes() : view === 'bans' ? loadBans() : loadAccessLog();
+
+  // Bans are permanent and keyed by IP, so banning an already-banned address just refreshes its
+  // reason — the server upserts, and we replace the row locally rather than refetching the list.
+  const banIp = async (ip) => {
+    const reason = window.prompt(`Ban ${ip} permanently? Reason (optional):`);
+    if (reason === null) return;
+    try {
+      const response = await axios.post('/admin/bans', { ip, reason }, { headers: authHeader() });
+      setBans((prev) => [response.data, ...prev.filter((b) => b.ip !== ip)]);
+    } catch (err) {
+      alert(handleAuthError(err, 'Failed to ban'));
+    }
+  };
+
+  const unbanIp = async (ip) => {
+    try {
+      await axios.delete(`/admin/bans/${ip}`, { headers: authHeader() });
+      setBans((prev) => prev.filter((b) => b.ip !== ip));
+    } catch (err) {
+      alert(handleAuthError(err, 'Failed to unban'));
+    }
+  };
 
   const deletePaste = async (p) => {
     if (!window.confirm(`Delete ${p.kind} "${p.title}"? This cannot be undone.`)) return;
@@ -113,6 +159,8 @@ export function Admin() {
     return <Loading text="Loading content..." />;
   }
 
+  const bannedIps = new Set(bans.map((b) => b.ip));
+
   // Group items by creator IP, noisiest IP first. Empty IPs bucket under "unknown".
   const groups = groupByIp
     ? Object.entries(
@@ -129,10 +177,18 @@ export function Admin() {
       <div className="card">
         <div className="paste-header">
           <div>
-            <h2>{view === 'content' ? 'Admin — All Content' : 'Admin — Access Log'}</h2>
+            <h2>
+              {view === 'content'
+                ? 'Admin — All Content'
+                : view === 'bans'
+                ? 'Admin — Banned IPs'
+                : 'Admin — Access Log'}
+            </h2>
             <div className="paste-meta">
               {view === 'content'
                 ? `${pastes.length} item(s)`
+                : view === 'bans'
+                ? `${bans.length} banned IP(s)`
                 : `${logEntries.length} entries`}
             </div>
           </div>
@@ -156,6 +212,13 @@ export function Admin() {
               onClick={showAccessLog}
             >
               Access log
+            </button>
+            <button
+              className="btn btn-secondary"
+              disabled={view === 'bans'}
+              onClick={showBans}
+            >
+              Bans
             </button>
             {view === 'content' && (
               <>
@@ -219,6 +282,15 @@ export function Admin() {
               <div className="alert alert-info">No access-log entries.</div>
             )}
             <ul className="recent-pastes">{logEntries.map(renderLogEntry)}</ul>
+          </>
+        )}
+
+        {view === 'bans' && (
+          <>
+            {!error && bans.length === 0 && (
+              <div className="alert alert-info">No banned IPs.</div>
+            )}
+            <ul className="recent-pastes">{bans.map(renderBan)}</ul>
           </>
         )}
       </div>
@@ -289,20 +361,59 @@ export function Admin() {
     );
   }
 
-  // Renders one access-log line: timestamp · ip · method · path · status · duration.
+  // Renders one access-log line: timestamp · ip · method · path · status · duration, plus the
+  // ban control for that line's IP — the whole point of reading the log.
   function renderLogEntry(e, i) {
     const status = parseInt(e.status, 10);
     const statusColor =
       status >= 400 ? '#d32f2f' : status >= 200 && status < 300 ? '#2e7d32' : 'inherit';
+    const isBanned = bannedIps.has(e.ip);
     return (
       <li key={i} className="recent-paste-item">
-        <div className="paste-meta">
-          {e.timestamp}
-          {` · ${e.ip} · ${e.method} `}
-          {e.path}
-          {' · '}
-          <span style={{ color: statusColor, fontWeight: 600 }}>{e.status}</span>
-          {` · ${e.duration}`}
+        <div className="paste-header" style={{ marginBottom: 0 }}>
+          <div className="paste-meta" style={{ flex: 1 }}>
+            {e.timestamp}
+            {` · ${e.ip} · ${e.method} `}
+            {e.path}
+            {' · '}
+            <span style={{ color: statusColor, fontWeight: 600 }}>{e.status}</span>
+            {` · ${e.duration}`}
+            {isBanned && <span style={{ color: '#d32f2f', fontWeight: 600 }}> · banned</span>}
+          </div>
+          <div className="paste-actions">
+            {isBanned ? (
+              <button className="btn btn-secondary" onClick={() => unbanIp(e.ip)}>
+                Unban {e.ip}
+              </button>
+            ) : (
+              <button className="btn btn-danger" onClick={() => banIp(e.ip)}>
+                Ban {e.ip}
+              </button>
+            )}
+          </div>
+        </div>
+      </li>
+    );
+  }
+
+  // Renders one ban: address · when · reason.
+  function renderBan(b) {
+    return (
+      <li key={b.ip} className="recent-paste-item">
+        <div className="paste-header" style={{ marginBottom: 0 }}>
+          <div style={{ flex: 1 }}>
+            <div className="paste-title">{b.ip}</div>
+            <div className="paste-meta">
+              {new Date(b.bannedAt).toLocaleString()}
+              {` · ${timeAgo(b.bannedAt)}`}
+              {b.reason ? ` · ${b.reason}` : ''}
+            </div>
+          </div>
+          <div className="paste-actions">
+            <button className="btn btn-secondary" onClick={() => unbanIp(b.ip)}>
+              Unban
+            </button>
+          </div>
         </div>
       </li>
     );

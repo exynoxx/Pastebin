@@ -54,6 +54,13 @@ type
         visibility*: Visibility  ## Public => listed in recent list; Private => unlisted (direct link only)
         blobId*: BlobId        ## internal. Never emitted in JSON.
 
+    # A permanently banned client IP. No expiry column: a ban lasts until an admin deletes the row
+    # (see endpoints/admin/bans).
+    BannedIp* = object
+        ip*: string
+        reason*: string        ## free text; "auto: …" for bans the probe rule raised
+        bannedAt*: int64       ## Unix epoch milliseconds, UTC
+
     # Result of resolving a downloadable file to its on-disk blob.
     DownloadData* = object
         contentType*: string

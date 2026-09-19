@@ -176,20 +176,25 @@ Compose v2.39.2, OpenMediaVault 7. OMV's web UI was moved off :80 → **:9000** 
 
 ## Access log
 
-The API writes one plaintext line per request — `timestamp ip method path status durationms` — via `accesslog.nim`, an
-app-level middleware registered as the **outermost** global layer in `routes.nim`, so it records
-every access including 404s. (Requests nginx sheds at the edge never reach it — those are in nginx's log.) Enabled by `ACCESS_LOG_PATH`
-(`""` = disabled); both compose files set it to `/data/logs/access.log`, backed by the `log-data`
-volume (local) or the `${LOG_HOST_PATH}` btrfs bind-mount (prod, `.../pastebin/logs`). Lines are
-buffered in memory and flushed by a background thread every `ACCESS_LOG_FLUSH_MS` (5 s) rather than
-per-request, so a hard crash can lose the last few seconds of lines. It rotates by
-size (`ACCESS_LOG_MAX_BYTES`, 5 MB) with **ever-increasing** numbers — the active file is
-`access.log`, retired files are `access.log.1`, `access.log.2`, … (newest = highest); existing files
-are never renamed. **Retention is an external cron on the Pi** — the app never deletes. Add a daily job:
-```
-find /srv/dev-disk-by-uuid-<data-uuid>/pastebin/logs -name 'access.log.*' -mtime +14 -delete
-```
-Only rotated files match `access.log.*`; the active file is untouched.
+One row per request in **SQLite** (`access_log`: `at ip verb path status duration_ms`), written by
+`accesslog.nim` — an app-level middleware registered as the **outermost** global layer in
+`routes.nim`, so it records every access including 404s. (Requests nginx sheds at the edge never
+reach it — those are in nginx's log.) Read back by `GET /api/admin/access-log` (newest first).
+
+Entries are **buffered in memory and inserted in one batched transaction** every
+`ACCESS_LOG_FLUSH_MS` (30 s) by a background thread — never one INSERT per request. The buffer is
+swapped out under the lock and written outside it, so a request thread never waits on SQLite. Same
+accepted trade-off as before, one window wider: a hard crash loses up to the last 30 s of entries.
+
+`ACCESS_LOG_PATH` is now only (a) the **on/off switch** (`""` = disabled) and (b) the **legacy
+plaintext log** — the pre-SQLite `access.log` (and any `access.log.<n>` left by the old size
+rotation) is imported into the table once at startup, oldest file first, then renamed
+`.imported` so a restart can't double-import. Both compose files still mount `/data/logs` for that
+migration; the mount can be dropped once every environment has started at least once.
+
+Rows are kept **forever** — no rotation, no row cap, and the old external prune cron is gone (it
+was never actually installed on the Pi). At this box's rate (~6k requests/month, ~80 B/row) the
+table grows a few hundred KB a year; prune by hand if that stops being true.
 
 ## Limits: nginx vs the app
 

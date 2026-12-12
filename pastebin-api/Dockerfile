@@ -2,7 +2,7 @@
 # Target glibc, NOT musl: libsqlite3/openssl are dlopen'd at runtime and zig's musl output has no
 # dynamic loader. Build context is the REPO ROOT (webframework/ and common/ must be copied in).
 ARG ZIG_VERSION=0.13.0
-# Low enough to run on the runtime image's glibc (bookworm = 2.36).
+# Low enough to run on the runtime image's glibc (trixie = 2.41).
 ARG GLIBC_VERSION=2.31
 
 FROM --platform=$BUILDPLATFORM nimlang/nim:2.2.4-alpine AS build
@@ -38,7 +38,7 @@ RUN set -eux; \
       --passC:-fPIC \
       -o:/out/pastebin src/main.nim
 
-FROM debian:bookworm-slim AS final
+FROM debian:trixie-slim AS final
 RUN apt-get update && \
     apt-get install -y --no-install-recommends libsqlite3-0 openssl ca-certificates && \
     rm -rf /var/lib/apt/lists/* && \

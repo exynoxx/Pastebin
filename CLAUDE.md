@@ -3,7 +3,7 @@
 A full-stack pastebin for sharing text snippets and files. Built to run on a **Raspberry Pi 3B
 behind CGNAT**, so the whole design is memory-lean and exposed publicly via **Tailscale Funnel**
 (no port-forwarding, no TLS cert on the box). Metadata lives in embedded **SQLite**; file/large-paste
-**blobs** live on the filesystem (a dedicated **btrfs data disk** in production — see Gotchas).
+**blobs** live on the filesystem (a USB stick at **`/mnt/usb`** in production — see Gotchas).
 
 ## Architecture
 
@@ -116,8 +116,8 @@ Never build on the Pi (900 MB RAM thrashes). Cross-build arm64 images on a fast 
 them to a **Docker registry running on the Pi**, and have the Pi pull only the changed layers. This
 is all driven by **`Taskfile.yml`** (`task --list` for the menu):
 
-- `task setup` — one-time: start the `pastebin-registry` container on the Pi (storage on the btrfs
-  data disk) + create a local `buildx` builder that trusts the Pi's plain-HTTP registry.
+- `task setup` — one-time: start the `pastebin-registry` container on the Pi (storage on the data
+  stick) + create a local `buildx` builder that trusts the Pi's plain-HTTP registry.
 - `task` (= `task build` + `task deploy`) — normal release: `buildx --platform linux/arm64 --push`
   the API + nginx images to `<pi-ip>:5000`, then SSH to the Pi to `docker compose pull` + `up -d`
   (the Pi pulls from its own `127.0.0.1:5000`, trusted-insecure by default under `127.0.0.0/8`).
@@ -148,7 +148,7 @@ trust is pinned to one `host:port`, so recreate it as in `task setup`).
 - Public URL: **https://<host>.<tailnet>.ts.net/**. SSH: `pi@<pi-ip>` (OpenMediaVault box).
 
 **Compose files:** `docker-compose.yaml` (local dev, named volumes; nginx on `:80`, override
-via `PASTEBIN_HTTP_PORT`), `docker-compose.rpi.yaml` (production: btrfs-disk bind-mounts, memory caps,
+via `PASTEBIN_HTTP_PORT`), `docker-compose.rpi.yaml` (production: data-stick bind-mounts, memory caps,
 non-root user, log rotation, `Production` env, GC heap limit; images pulled from `${REGISTRY}`).
 
 ## RPi runtime & restart survival
@@ -159,17 +159,25 @@ The stack recovers on its own after a reboot — no manual `task deploy` needed 
 - Containers carry restart policies — `deploy-pastebin-api-1` & `pastebin-nginx` = `unless-stopped`,
   `pastebin-registry` = `always`. Docker restarts the already-created containers from locally cached
   images, so the registry is **not** needed to restart the stack (only to deploy new images).
-- The btrfs data disk is in `/etc/fstab` (`nofail`) and `docker.service` has `After=…<data-uuid>.mount`,
-  so Docker waits for the disk before starting the containers — no empty-bind-mount race on a clean boot.
+- The data stick is in `/etc/fstab` (`nofail`) and `docker.service` has `RequiresMountsFor=/mnt/usb`
+  (drop-in `data-root-mount.conf`), so Docker waits for the stick (which also holds its data-root)
+  before starting — no empty-bind-mount race on a clean boot. (OMV's own `waitAllMounts.conf` still lists the old btrfs
+  disk's mount in `After=`; harmless, it's ordering only.)
 - Tailscale Funnel config persists (`tailscale funnel --bg`), so `https://<host>.<tailnet>.ts.net → :80`
   returns automatically.
 - **WiFi failover**: the Pi is wired-primary but auto-connects to WiFi (`wlan0`) if `eth0` loses its
   carrier, and reverts when the cable returns — so an unplugged/dead ethernet link doesn't take the
   site down (Tailscale rides `wlan0`'s same-LAN IP). Driven by `wifi-failover.service` +
   `wifi-regdomain.service` + `/etc/netplan/90-wifi-failover.yaml`. See `rpi-omv-setup.md` → Network.
-- ⚠️ `nofail` + `After=` (not `Requires=`): if the data disk ever *fails* to mount, Docker still starts
-  and bind-mounts an empty SD-card dir → the API creates a **fresh empty DB**. Real data stays safe on
-  the unmounted disk, but the site looks wiped until the disk is remounted and the containers restarted.
+- ⚠️ `RequiresMountsFor=` + `nofail`: if the stick fails to mount at boot, Docker (and so the site) won't
+  start rather than bind-mounting an empty SD-card dir and creating a fresh empty DB.
+
+**magnetico** (DHT crawler + search UI) rides the same prod compose (`docker-compose.rpi.yaml`,
+upstream image `ghcr.io/tgragnato/magnetico`, not built here). SQLite at
+`<data-disk>/magnetico/` (uid 65532), UI on **:8080 LAN/tailnet only** (never put it behind
+Funnel), `mem_limit` = `memswap_limit` = 400m (no swap), behind compose profile `magnetico` (off by
+default — see `pi-incident-2026-09-27.md`), rates cut well below defaults for the Pi. Watch disk I/O as the DB
+grows — upstream issue #591 reports SQLite thrash when the container is memory-capped.
 
 Box: Pi 3B, Debian 12 (bookworm), kernel 6.12 aarch64, 906 MB RAM / 512 MB swap, Docker 28.4.0 /
 Compose v2.39.2, OpenMediaVault 7. OMV's web UI was moved off :80 → **:9000** so nginx can own :80.
@@ -227,15 +235,19 @@ only from the image default — neither compose file forwards it, so setting it 
   leftover from the deleted .NET backend, has been removed.)
 - Compose recreates the API container only when `pastebin-api:rpi` resolves to a new image ID;
   if a deploy is interrupted (e.g. Pi reboot mid-`docker load`), the image can land corrupt — re-ship.
-- **Production data lives on the btrfs data disk `/dev/sdb` (UUID `<data-uuid>`, 30 GB),** which OMV
-  mounts at `/srv/dev-disk-by-uuid-<data-uuid>/`. Everything the stack owns sits under `.../pastebin/`:
-  `deploy/` (compose + `.env`), `db/` (SQLite), `blobs/`, and `registry/` (the on-Pi registry store).
-  The Pi's `.env` pins `BLOB_HOST_PATH`/`DB_HOST_PATH` to this **by-UUID** path (not a friendly name)
-  so the stack comes back on the right disk after a reboot.
-- **`/mnt/usb` holds only a stale copy — nothing live reads from it.** It's a 7.5 GB ext4 stick
-  (`/dev/sda1`, UUID `<usb-uuid>`) mounted outside OMV, leftover from an earlier layout: an old
-  `db/`+`blobs/` copy and the old `pastebin-images-arm64.tar.gz`. (Older docs calling `/mnt/usb` the
-  production store are outdated.)
+- **Production data lives on the 7.5 GB ext4 stick at `/mnt/usb`** (`/dev/sda1`, UUID `<usb-uuid>`,
+  `ffff:5678` no-name stick, USB port 1-1.4, fstab-mounted outside OMV) **since 2026-11-15.** Everything
+  the stack owns sits under `/mnt/usb/pastebin/`: `deploy/` (compose + `.env`), `db/` (SQLite), `blobs/`,
+  `logs/`, `registry/`. `.taskenv`'s `DATA_UUID` names this stick; the Taskfile resolves its mountpoint.
+  **Docker's data-root is on it too** (`/etc/docker/daemon.json` → `"data-root": "/mnt/usb/docker"`,
+  images + container layers, off the old SD card). The pre-move copy is `/var/lib/docker.old` on the SD
+  card (rollback only; delete once trusted). `/mnt/usb/stale-2026-06/` is an old June copy — not live.
+- **The old 30 GB btrfs stick (`/dev/sdb`, UUID `<data-uuid>`, SKYMEDI `1516:1226`, port 1-1.5) is
+  faulty — don't put live data back on it.** It hung/dropped off the bus on 2026-10-19 (last write
+  09:11 UTC, I/O-error panic in magnetico 14:57) and the box sat wedged on blocked I/O for 4 weeks
+  without a watchdog reset. Its copy of `pastebin/` is a frozen pre-migration snapshot; only
+  magnetico's (stopped) data still points there. Malformed serial descriptor, declares 500 mA.
+  Journal is volatile, so the next drop leaves no trace unless you watch `dmesg` live.
 - **A *different* btrfs disk (UUID `<omv-disk-uuid>`) is still missing.** OMV's own `shared`/`internal`
   shares and Pi-hole's data reference it, but it isn't attached, so *those* silently fall back to the
   SD-card rootfs. It is unrelated to the pastebin data disk (`<data-uuid>`) above — don't conflate them.

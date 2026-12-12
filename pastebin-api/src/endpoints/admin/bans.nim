@@ -22,7 +22,10 @@ func banGate*(): Middleware[AppConfig] =
                 next()
             elif db.isIpBanned(ctx.ip):
                 ctx.respondBanned()
-            elif ctx.req.path.toLowerAscii().contains(ProbePath):
+            # Scanners send no Sec-Fetch-Site; skipping cross-site stops a third-party
+            # <img src=".../x.env"> from banning every visitor of that page.
+            elif ctx.req.path.toLowerAscii().contains(ProbePath) and
+                    ctx.req.header("Sec-Fetch-Site") != "cross-site":
                 db.upsertBan(ctx.ip, ProbeReason, timeutil.nowMillis())
                 ctx.respondBanned()
             else:

@@ -1,4 +1,5 @@
 # Override for the Pi: docker compose -f docker-compose.yaml -f docker-compose.rpi.yaml up -d
+# cpus caps (Pi 3B = 4 cores) sum to 3.5 so sshd/tailscaled always keep a core free.
 # pull_policy keeps `up` from falling back to building on the Pi (900 MB box, no build context there).
 
 x-logging: &logging
@@ -17,9 +18,41 @@ services:
     user: "${PASTEBIN_UID:-1654}:${PASTEBIN_GID:-1654}"
     stop_grace_period: 0s
     mem_limit: 250m
+    cpus: 2
+    restart: always
     logging: *logging
 
   nginx:
     pull_policy: missing
     mem_limit: 64m
+    cpus: 0.5
+    restart: always
+    logging: *logging
+
+  # DHT crawler + search UI. LAN/tailnet only on :8080 — Funnel exposes only :80, keep it that way.
+  # Off by default (profile): 2026-09-26 it swapped onto the SD card and watchdog-rebooted the Pi hourly.
+  # memswap_limit == mem_limit so it gets OOM-killed instead of swapping. Enable: --profile magnetico.
+  # Rates are cut far below the defaults (500 rps / 5000 neighbors / 1000 leeches) for a Pi 3B on WiFi.
+  magnetico:
+    image: ghcr.io/tgragnato/magnetico:latest
+    profiles: [magnetico]
+    pull_policy: missing
+    command:
+      - --database=sqlite3:///data/magnetico.sqlite3
+      - --addr=0.0.0.0:8080
+      - --max-rps=100
+      - --indexer-max-neighbors=1000
+      - --leech-max-n=20
+    environment:
+      - GOMEMLIMIT=200MiB
+      - GOMAXPROCS=1
+    volumes:
+      - ${MAGNETICO_HOST_PATH:?set MAGNETICO_HOST_PATH in .env}:/data
+    ports:
+      - "8080:8080"
+    mem_limit: 400m
+    memswap_limit: 400m
+    oom_score_adj: 1000
+    cpus: 1
+    restart: on-failure:5
     logging: *logging

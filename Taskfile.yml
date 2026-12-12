@@ -70,14 +70,14 @@ tasks:
           docker buildx build \
             --builder {{.BUILDER}} \
             --platform {{.PLATFORM}} \
-            --provenance=false --sbom=false \
+            --provenance=false --sbom=false --pull \
             -t {{.PUSH_REGISTRY}}/pastebin-api:rpi \
             -f pastebin-api/Dockerfile . \
             --push & api=$!
           docker buildx build \
             --builder {{.BUILDER}} \
             --platform {{.PLATFORM}} \
-            --provenance=false --sbom=false \
+            --provenance=false --sbom=false --pull \
             -t {{.PUSH_REGISTRY}}/pastebin-nginx:rpi \
             -f nginx/Dockerfile . \
             --push & ng=$!
@@ -96,6 +96,7 @@ tasks:
           echo "==> Ensuring data + deploy dirs on the Pi (blobs/db/logs owned by app uid 1654)"
           {{.SSH}} {{.PI_HOST}} "sudo mkdir -p '$BASE/blobs' '$BASE/db' '$BASE/logs' && \
             sudo chown 1654:1654 '$BASE/blobs' '$BASE/db' '$BASE/logs' && \
+            sudo mkdir -p '$DM/magnetico' && sudo chown 65532:65532 '$DM/magnetico' && \
             mkdir -p '$BASE/deploy'"
           echo "==> Syncing compose + .env to {{.PI_HOST}}:$BASE/deploy"
           {{.SCP}} docker-compose.yaml docker-compose.rpi.yaml .env {{.PI_HOST}}:"$BASE/deploy/"
@@ -107,7 +108,7 @@ tasks:
             BLOB_HOST_PATH='$BASE/blobs' \
             DB_HOST_PATH='$BASE/db' \
             LOG_HOST_PATH='$BASE/logs' \
-            docker compose {{.COMPOSE_FILES}} pull && \
+            docker compose {{.COMPOSE_FILES}} pull --policy always && \
             BLOB_HOST_PATH='$BASE/blobs' \
             DB_HOST_PATH='$BASE/db' \
             LOG_HOST_PATH='$BASE/logs' \
